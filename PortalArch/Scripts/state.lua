@@ -19,9 +19,10 @@ function S.reset()
     S.paths = {}   -- vías y andamios que atraviesan un portal
     S.tethers = {} -- cables de anclaje que atraviesan un portal
     S.cables = {}  -- cables eléctricos y de automatización que atraviesan un portal
+    S.arms = {}    -- brazos automáticos con sus zonas de recoger y dejar
     S.failed, S.posts, S.cars, S.spawned, S.nets = {}, {}, {}, {}, {}
     S.nextScan, S.nextPosts, S.nextGuide = 0, 0, 0
-    S.sig, S.pc, S.me, S.shown, S.shot = nil, nil, nil, nil, nil
+    S.sig, S.pc, S.me, S.shown, S.shot, S.ticker = nil, nil, nil, nil, nil, nil
 end
 
 -- Al entrar en otra partida.

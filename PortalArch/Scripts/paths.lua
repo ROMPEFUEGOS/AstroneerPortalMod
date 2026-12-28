@@ -1,9 +1,9 @@
 -- Vías y andamios que ya atraviesan un portal. El juego guarda una sola unión entre los dos postes,
 -- con su curva entera en el espacio de un lado: esa malla se oculta y se dibujan dos trozos.
--- Los vagones siguen la curva original: al cruzar el plano, la curva pasa al otro espacio.
+-- Los vagones siguen la curva original; trains.lua pone cada uno en su lado.
 local K = require("kinds")
 local C = require("curves")
-local crossing = require("crossing")
+local trains = require("trains")
 local G = require("geom")
 local S = require("state")
 local E = require("engine")
@@ -148,16 +148,6 @@ end
 
 ---------------------------------------------------------------- vagones
 
-local function aboard(pawn, car)
-    local a, me = pawn, car:GetAddress()
-    for _ = 1, 12 do
-        if not ok(a) then return false end
-        if a:GetAddress() == me then return true end
-        a = a:GetAttachParentActor()
-    end
-    return false
-end
-
 local function carsOn(r)
     local out = {}
     for _, c in ipairs(S.cars[r.kind.id] or {}) do
@@ -166,22 +156,27 @@ local function carsOn(r)
     return out
 end
 
+-- La curva del juego se lleva al lado del vagón que manda: así ese no depende del aviso tardío.
 local function moveCars(pc, r, group)
-    r.near.open, r.near.other.open = true, true
-    local lead, mine = group[1], false
-    for _, c in ipairs(group) do if aboard(pc.Pawn, c) then lead, mine = c, true end end
-    local l, now = G.toLocal(r.space.frame, loc(lead)), os.clock()
-    if l.X >= -5 or l.X <= -5000 or now < (r.nextFlip or 0) then return end
+    trains.arrange(pc, r, S.cars[r.kind.id], group)
+    local side, now = r.sides[trains.lead(pc, group):GetAddress()], os.clock()
+    if not side or side == r.space or now < (r.nextFlip or 0) then return end
     r.nextFlip = now + 0.5
-    local from, to = r.space, r.space.other
-    r.space = to
+    r.space = side
     setNative(r)
-    for _, c in ipairs(group) do place(c, G.mapPoint(from.frame, to.frame, loc(c)), G.mapRot(from.frame, to.frame, rotOf(c))) end
-    if mine then crossing.turnPlayer(pc, from, to) end
-    log("vagón %s cruza por la vía %d hacia %s, jugador a bordo=%s", name(lead), r.id, to.side, tostring(mine))
+end
+
+-- El mismo repaso, cuando el juego ya ha movido los vagones en este fotograma.
+local function settle(pc)
+    if not ok(pc) or not ok(pc.Pawn) then return end
+    for _, r in ipairs(S.paths) do
+        local group = ok(r.native) and r.kind.cars and carsOn(r) or {}
+        if #group > 0 then trains.arrange(pc, r, S.cars[r.kind.id], group) end
+    end
 end
 
 function P.tick(pc)
+    local busy = false
     for _, r in ipairs(S.paths) do
         if ok(r.native) then
             -- Si el juego recalcula la curva entre los postes reales, se vuelve a poner la nuestra.
@@ -190,7 +185,7 @@ function P.tick(pc)
                 setNative(r)
             end
             local group = r.kind.cars and carsOn(r) or {}
-            if #group > 0 then moveCars(pc, r, group) end
+            if #group > 0 then busy = true; moveCars(pc, r, group) end
         end
         -- El suelo invisible asoma por detrás del portal: solo existe mientras alguien cruza.
         local on = r.near.open or r.near.other.open or false
@@ -199,6 +194,7 @@ function P.tick(pc)
             for _, c in ipairs(r.aprons) do if ok(c) then c:SetCollisionEnabled(on and 3 or 0) end end
         end
     end
+    if busy then trains.later(pc:GetWorld(), function() settle(pc) end) end
 end
 
 return P

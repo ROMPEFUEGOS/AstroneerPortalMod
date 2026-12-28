@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 LUAC="${1:-luac5.4}"
-KNOWN=' require print pairs ipairs pcall xpcall error type tostring tonumber string table math os io debug load dofile setmetatable
+KNOWN=' require print pairs next ipairs pcall xpcall error type tostring tonumber string table math os io debug load dofile setmetatable
  StaticFindObject FindAllOf LoadAsset FName FText RegisterHook RegisterKeyBind Key ExecuteInGameThread LoopInGameThreadAfterFrames ModRef '
 bad=0
 for f in PortalArch/Scripts/*.lua; do

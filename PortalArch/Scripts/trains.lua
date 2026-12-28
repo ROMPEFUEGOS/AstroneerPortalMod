@@ -1,0 +1,129 @@
+-- Vagones en una vía que atraviesa un portal: cada uno está en su lado, aunque el tren vaya a medias.
+-- El juego los coloca todos sobre una única curva, en el espacio de un solo lado. Aquí se corrige
+-- el sitio de los que ya han pasado (o aún no). Hay que hacerlo después de que el juego los mueva y
+-- antes de dibujar: el bucle del mod llega demasiado pronto, pero los temporizadores del motor se
+-- disparan justo ahí, antes incluso de la cámara.
+local crossing = require("crossing")
+local G = require("geom")
+local S = require("state")
+local E = require("engine")
+local ok, same, try, log, vec, loc, rotOf, static, place, spawn, name = E.ok, E.same, E.try, E.log, E.vec, E.loc, E.rotOf, E.static, E.place, E.spawn, E.name
+local T = { late = 0 } -- veces que ha llegado el aviso tardío (para F9)
+local STEPS = 24
+local FAR = 1500     -- más lejos que esto de la curva, el vagón no está donde se cree
+
+local function depth(a)
+    local n = 0
+    for _ = 1, 12 do
+        a = a:GetAttachParentActor()
+        if not ok(a) then break end
+        n = n + 1
+    end
+    return n
+end
+
+local function hangsFrom(a, set)
+    for _ = 1, 12 do
+        if not ok(a) then return false end
+        if set[a:GetAddress()] then return true end
+        a = a:GetAttachParentActor()
+    end
+    return false
+end
+
+-- Distancia a la curva tal como se ve desde cada lado.
+local function track(r)
+    if r.track then return r.track end
+    local f, g, here, there = r.near.frame, r.near.other.frame, {}, {}
+    for i = 0, STEPS do
+        local p = G.fromLocal(f, (G.curve(r.curve, i / STEPS)))
+        here[#here + 1], there[#there + 1] = p, G.mapPoint(f, g, p)
+    end
+    r.track = { here, there }
+    return r.track
+end
+
+local function away(points, pos)
+    local best = math.huge
+    for _, p in ipairs(points) do best = math.min(best, G.dist(p, pos)) end
+    return best
+end
+
+-- En qué espacio está puesto el vagón y en qué lado debería estar.
+local function where(r, pos)
+    local t = track(r)
+    local a, b = away(t[1], pos), away(t[2], pos)
+    if math.min(a, b) > FAR then return nil end
+    local space = a <= b and r.near or r.near.other
+    return space, G.toLocal(space.frame, pos).X < -5 and space.other or space
+end
+
+-- Coloca cada vagón de esta vía en su lado. Los vagones enganchados cuelgan unos de otros: al mover
+-- uno se van los demás, así que se apuntan antes todos los sitios y se ponen del primero al último.
+function T.arrange(pc, r, cars, on)
+    local moved, spots = {}, {}
+    r.sides = r.sides or {}
+    for _, c in ipairs(on) do
+        local space, side = where(r, loc(c))
+        if space then
+            local key = c:GetAddress()
+            if side ~= space then moved[key] = { space, side } end
+            local before = r.sides[key]
+            r.sides[key] = side
+            if before and before ~= side then
+                r.near.open, r.near.other.open = true, true
+                local mine = hangsFrom(pc.Pawn, { [key] = true })
+                -- Con el jugador en un vagón enganchado, el de cabeza también lo «lleva»: cuenta el suyo.
+                for _, o in ipairs(on) do
+                    if mine and o ~= c and hangsFrom(o, { [key] = true }) and hangsFrom(pc.Pawn, { [o:GetAddress()] = true }) then mine = false end
+                end
+                if mine then crossing.turnPlayer(pc, before, side) end
+                log("vagón %s cruza por la vía %d hacia %s, jugador a bordo=%s", name(c), r.id, side.side, tostring(mine))
+            end
+        end
+    end
+    if not next(moved) then return end
+    for _, c in ipairs(cars) do
+        if ok(c) and hangsFrom(c, moved) then
+            local s, m = { car = c, pos = loc(c), rot = rotOf(c), depth = depth(c) }, moved[c:GetAddress()]
+            if m then s.pos, s.rot = G.mapPoint(m[1].frame, m[2].frame, s.pos), G.mapRot(m[1].frame, m[2].frame, s.rot) end
+            spots[#spots + 1] = s
+        end
+    end
+    table.sort(spots, function(a, b) return a.depth < b.depth end)
+    for _, s in ipairs(spots) do place(s.car, s.pos, s.rot) end
+end
+
+-- Vagón que decide de qué lado queda la curva del juego: el del jugador o, si no va en ninguno, la cabeza.
+function T.lead(pc, on)
+    local best, bd, head, hd = nil, -1, nil, math.huge
+    for _, c in ipairs(on) do
+        local d = depth(c)
+        if d < hd then head, hd = c, d end
+        if d > bd and hangsFrom(pc.Pawn, { [c:GetAddress()] = true }) then best, bd = c, d end
+    end
+    return best or head
+end
+
+local hooked, late
+-- Pide un aviso para este mismo fotograma, cuando el juego ya haya movido los vagones.
+function T.later(world, fn)
+    late = fn
+    if not hooked then
+        hooked = true
+        try("aviso tardío", RegisterHook, "/Script/Engine.Actor:ForceNetUpdate", function(self)
+            if late and same(self:get(), S.ticker) then
+                T.late = T.late + 1
+                local f = late
+                late = nil
+                try("vagones", f)
+            end
+        end)
+    end
+    if not ok(S.ticker) then
+        S.ticker = spawn(world, "/Script/Engine.StaticMeshActor", S.portals[1].frame.O, { Pitch = 0, Yaw = 0, Roll = 0 })
+    end
+    static("/Script/Engine.Default__KismetSystemLibrary"):K2_SetTimer(S.ticker, "ForceNetUpdate", 0.0001, false, 0, 0)
+end
+
+return T

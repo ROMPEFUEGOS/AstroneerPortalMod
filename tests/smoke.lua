@@ -107,6 +107,7 @@ local statics = obj({
     IsTerrainReadyAtLocation = function() return ready end,
     CreateDynamicMaterialInstance = function() return obj() end,
     CreateRenderTarget2D = function() return obj() end,
+    K2_SetTimer = function(_, who, fn, _, loop) calls.timer = { who = who, name = fn, loop = loop } end,
     PresentToastNotification = function() calls.toast = (calls.toast or 0) + 1 end,
 })
 pawn = actor("Astro", G.v(500, 100, 50), { Pitch = 0, Yaw = 180, Roll = 0 })
@@ -200,9 +201,10 @@ for i, a in ipairs(posts) do
 end
 for _, c in ipairs(comps) do c.RailSlots = list({ { Component = c, SlotName = slotName } }) end
 local car = actor("Vagon", G.v(1200, 0, 0))
+cars = { car }
 car.ReplicatedMovementData = { CurrentRailConnectionID = -1, DistanceFromTargetPost = 0 }
 function FindAllOf(c)
-    if c == "RailNetwork" then return { net } elseif c == "SplineMeshComponent" then return { native, stub } elseif c == "RailPostComponent" then return comps elseif c == "RailCarBase" then return { car } end
+    if c == "RailNetwork" then return { net } elseif c == "SplineMeshComponent" then return { native, stub } elseif c == "RailPostComponent" then return comps elseif c == "RailCarBase" then return cars end
     if c == "VehicleBase" then return { rover } elseif c == "PlayController" then return { pc } elseif c == "PortalArch_C" then return { A, B, sample } elseif c == "GenericSelectorControlPanel_C" then return panels end
 end
 local classes = {}
@@ -337,6 +339,34 @@ check(G.dist(native.s, posts[2].pos) < 1, "la curva pasa al espacio de B")
 check(G.dist(native.up, upB) > 0.05 and G.dot(native.up, lean) > 0.9, "y su arriba también: el vagón no sale tumbado")
 car.pos = G.v(1e6, -20, 0); clock = clock + 1; step()
 check(math.abs(car.pos.X - 20) < 1e-3, "y vuelve a A")
+-- Un tren a medias: el vagón enganchado cuelga del primero y el juego los coloca juntos en cada frame.
+car.pos = G.v(1200, 0, 0); clock = clock + 1; step()
+local tail = actor("VagonCola", G.v(700, 0, 0))
+tail.ReplicatedMovementData = { CurrentRailConnectionID = 21 }
+tail.GetAttachParentActor = function() return car end
+cars[2] = tail
+local moveCar = car.K2_SetActorLocationAndRotation
+car.K2_SetActorLocationAndRotation = function(_, p, r)
+    local d = G.sub(p, car.pos)
+    moveCar(_, p, r)
+    tail.pos = G.add(tail.pos, d) -- lo que cuelga se va con él
+end
+local function native_(x) car.pos, tail.pos = G.v(x, 0, 0), G.v(x + 300, 0, 0) end -- el juego, sobre la curva de A
+clock = clock + 3; step() -- vuelve a buscar vagones
+native_(-20)
+local timer = calls.timer
+check(timer and timer.name == "ForceNetUpdate" and not timer.loop, "pide un aviso para el mismo frame")
+hooks.ForceNetUpdate({ get = function() return car end })
+check(car.pos.X == -20, "el aviso de otro objeto no cuenta")
+hooks.ForceNetUpdate({ get = function() return timer.who end })
+check(math.abs(car.pos.X - 1e6) < 1e-3 and math.abs(car.pos.Y - 20) < 1e-3, "el primero ya está en B")
+check(math.abs(tail.pos.X - 280) < 1e-3 and math.abs(tail.pos.Y) < 1e-3, "el segundo sigue en A")
+clock = clock + 1; step()
+check(G.dist(native.s, posts[2].pos) < 1, "la curva se va con el vagón que manda")
+check(math.abs(tail.pos.X - 280) < 1e-3, "sin mover al segundo")
+car.pos, tail.pos = G.v(1e6, 320, 0), G.v(1e6, 20, 0); hooks.ForceNetUpdate({ get = function() return calls.timer.who end })
+check(math.abs(tail.pos.X - 1e6) < 1e-3 and math.abs(tail.pos.Y - 20) < 1e-3 and math.abs(car.pos.Y - 320) < 1e-3, "y al final están los dos en B")
+cars[2] = nil
 A.sim, A.bIsAttachedToTerrain = true, false; step()
 check(spawned[1].collision == 0, "con el arco suelto el panel no lo empuja")
 A.sim, A.bIsAttachedToTerrain = false, true; step()
@@ -547,6 +577,54 @@ check(A.ItemComponent.StartingAmount == had, "con un cable de automatización no
 links[1] = nil; clock = clock + 1.1; step(2)
 check(spawned[before + 1].dead and source.CableMeshes.vis, "al quitarlo se limpia")
 sockets, brains, wires = {}, {}, {}
+
+-- Brazo automático: la zona de dejar cae detrás del portal y la de recoger, delante.
+local arm = actor("Brazo", G.v(500, 0, 50))
+local function zone(at)
+    local c = obj({ RelativeLocation = G.sub(at, arm.pos), RelativeRotation = { Pitch = 0, Yaw = 0, Roll = 0 }, pos = at })
+    c.K2_GetComponentLocation = function() return c.pos end
+    c.K2_GetComponentRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end
+    c.K2_SetWorldLocationAndRotation = function(_, p) c.pos = p end
+    c.K2_SetRelativeLocationAndRotation = function(_, p) c.pos = G.add(arm.pos, p) end
+    return c
+end
+arm.PickupCollider, arm.DropoffCollider = zone(G.v(1100, 0, 50)), zone(G.v(-100, 0, 50))
+local before4 = FindAllOf
+FindAllOf = function(c) if c == "AutoCrane" then return { arm } end return before4(c) end
+clock = clock + 3; step(2)
+check(G.dist(arm.DropoffCollider.pos, G.v(1e6, 100, 50)) < 1e-3, "la zona de dejar pasa al otro lado")
+check(G.dist(arm.PickupCollider.pos, G.v(1100, 0, 50)) < 1e-3, "la de recoger no se toca")
+arm.pos = G.v(500, 3000, 50); arm.PickupCollider.pos = G.v(1100, 3000, 50); clock = clock + 1; step()
+check(G.dist(arm.DropoffCollider.pos, G.v(-100, 3000, 50)) < 1e-3, "al apartar el brazo vuelve a su sitio")
+arm.pos = G.v(500, 0, 50); arm.DropoffCollider.pos, arm.PickupCollider.pos = G.v(-100, 0, 50), G.v(1100, 0, 50); clock = clock + 1; step()
+require("arms").drop()
+check(G.dist(arm.DropoffCollider.pos, G.v(-100, 0, 50)) < 1e-3, "al separar los portales también")
+FindAllOf = before4
+
+-- Tractor con remolque: cruzan juntos y, si detrás de la salida hay una pared, salen más adelante.
+local trailer = actor("Remolque", G.v(500, 100, 50), { Pitch = 0, Yaw = 180, Roll = 0 })
+trailer.IsA = function() return true end
+trailer.GetComponentByClass = function() return obj({ IsValid = function() return false end }) end
+local before5 = FindAllOf
+FindAllOf = function(c)
+    if c == "SlotConnection" then
+        local function owner(a) return { Component = obj({ GetOwner = function() return a end }), SlotName = "x" } end
+        return { obj({ BreakDistance = 1000, SourceSlot = owner(rover), TargetSlot = owner(trailer) }) }
+    end
+    return before5(c)
+end
+for _, wall in ipairs({ false, true }) do
+    statics.LineTraceSingle = function(_, _, a, b) return wall and b.Y < a.Y - 1 and math.abs(a.X - b.X) < 1 end
+    pawn.pos = G.v(500, 500, 50); clock = clock + 5; drive(9e5); step(2)
+    drive(300); trailer.pos = G.v(700, 100, 50); clock = clock + 3; step(2)
+    drive(-10); trailer.pos = G.v(390, 100, 50); step()
+    local gap = G.sub(rover.pos, trailer.pos)
+    check(rover.pos.X > 9e5 and trailer.pos.X > 9e5, "cruzan los dos")
+    check(math.abs(G.len(gap) - 400) < 1e-3, "y conservan la distancia del enganche")
+    check(math.abs(trailer.pos.Y - (wall and 300 or -390)) < 1e-3, "remolque en y=" .. trailer.pos.Y)
+end
+statics.LineTraceSingle = nil
+FindAllOf = before5
 
 -- Un rover a medio cruzar.
 drive(200); clock = clock + 3; step(2)

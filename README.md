@@ -16,7 +16,10 @@ Mod Lua para UE4SS v4.0.0 más un `.pak` propio con el objeto «Portal XL». No 
 - Vías y andamios: con el poste en la mano se enseña el recorrido con los colores del juego y al soltarlo se unen. **F6** lo fuerza. **F9** escribe un diagnóstico.
 - Anclajes de oxígeno: se unen solos al colocarlos.
 - Cables eléctricos y de automatización: con el enchufe en la mano, apuntar por el portal al objeto del otro lado; aparece el cable y al soltar se conecta (o **F6**).
-- `config.lua` admite `autoRails`, `tethers`, `cables`, `farSky` y `autoLock` (`false` los desactiva).
+- Trenes: cada vagón está en su lado del portal aunque el tren vaya a medio cruzar.
+- Vehículos con remolques: cruzan todos a la vez con el primero. Si detrás de la salida no caben (una pared, un monte), el convoy sale más adelante.
+- Brazo automático: si su zona de recoger o de dejar cae detrás de la entrada, trabaja con lo que haya en ese sitio al otro lado.
+- `config.lua` admite `autoRails`, `tethers`, `cables`, `arms`, `farSky` y `autoLock` (`false` los desactiva).
 
 ## Qué conexiones cruzan
 | Conexión del juego | Cruza | Motivo |
@@ -58,9 +61,10 @@ Comprobado en el juego:
 Sin comprobar en el juego (solo en la simulación de `tests/smoke.lua` o ni eso):
 - Guía de vías, unión rápida y orientación del vagón entre planetas.
 - Andamios, anclajes, cables eléctricos y de automatización, y sus bloqueos.
+- Trenes de varios vagones, tractor con remolques y brazo automático a través del portal.
 - Que los cables guardados se vuelvan a conectar al cargar.
 - Coste en survival (10000 bytes, 4 de tungsteno).
-- Guardar y cargar con vía; rover entre planetas, trenes, remolques, objetos sueltos y multijugador.
+- Guardar y cargar con vía; rover entre planetas, objetos sueltos y multijugador.
 
 Tras actualizar el mod hay que reiniciar el juego.
 
@@ -72,6 +76,7 @@ Todo en `PortalArch/Scripts/`. El estado común vive en `state.lua` y solo `engi
 - Base: `geom` (geometría pura), `links` (formato de guardado), `state`, `engine` (registro, errores, búsquedas).
 - Portal: `channel`, `panel`, `scan` (encuentra arcos y forma parejas), `portal`, `view`, `planet`, `crossing`, `guard` (qué impide moverlo).
 - Vías y andamios: `kinds` (diferencias entre los dos), `curves`, `paths`, `joiner`, `guide`.
+- `trains` (vagones) y `arms` (brazo automático).
 - Anclajes y cables: `rope` (dibujo común), `tethers`, `cables`.
 - `main` (bucle y teclas) y `diagnose` (F9).
 

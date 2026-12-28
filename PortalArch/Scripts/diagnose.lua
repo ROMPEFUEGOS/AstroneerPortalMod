@@ -58,6 +58,10 @@ local function ownReport()
     for _, r in ipairs(S.paths) do log("propia: %s %d espacio=%s trozos=%d", r.kind.name, r.id, r.space.side, #r.pieces) end
     for _, t in ipairs(S.tethers) do log("propio: cable de anclaje, trozos=%d, malla del juego oculta=%s", #t.comps, tostring(ok(t.native) and not t.native:IsVisible())) end
     for _, t in ipairs(S.cables) do log("propio: cable %s, trozos=%d", t.wire and "de automatización" or "eléctrico", #t.comps) end
+    for _, e in pairs(S.arms) do
+        for _, z in ipairs(e.zones) do log("brazo %s: zona de %s %s", E.name(e.crane), z.what, z.on and "al otro lado" or "en su sitio") end
+    end
+    log("vagones: %d avisos tardíos", require("trains").late)
     for key, n in pairs(E.errors) do log("error repetido %d veces: %s", n, key) end
 end
 

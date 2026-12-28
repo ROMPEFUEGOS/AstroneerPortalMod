@@ -70,7 +70,28 @@ local function liftFor(points, to, ignore)
     return math.min(lift, 400)
 end
 
-local function carry(actor, from, to, ignore)
+-- Al salir el primero, los remolques quedan detrás del portal de salida. Si ahí hay terreno u otra
+-- cosa, se adelanta el convoy entero hasta que quepa. Devuelve cuánto.
+local function pushOut(group, from, to, ignore)
+    local lib, g = static("/Script/Engine.Default__KismetSystemLibrary"), to.frame
+    local none = { R = 0, G = 0, B = 0, A = 0 }
+    local function hits(y, z, x0, x1)
+        return lib:LineTraceSingle(to.arch, G.fromLocal(g, G.v(x0, y, z)), G.fromLocal(g, G.v(x1, y, z)), 0, false, ignore, 0, {}, true, none, none, 0)
+    end
+    local back, front, stuck = 0, 0, false
+    for _, a in ipairs(group) do
+        local l = G.toLocal(g, G.mapPoint(from.frame, g, loc(a)))
+        back, front = math.min(back, l.X), math.max(front, l.X)
+        if l.X < -50 and hits(l.Y, l.Z + 150, 60, l.X - 200) then stuck = true end
+    end
+    if not stuck then return 0 end
+    local push = 300 - back
+    if hits(0, 250, 60, front + push + 300) then log("convoy: sin sitio ni detrás ni delante de la salida"); return 0 end
+    log("convoy: detrás de la salida no cabe, se adelanta %.0f cm", push)
+    return push
+end
+
+local function carry(actor, from, to, ignore, push)
     local a, b = from.frame, to.frame
     local none = FName("None")
     local root = actor:K2_GetRootComponent()
@@ -78,14 +99,14 @@ local function carry(actor, from, to, ignore)
     for _, w in ipairs(wheelsOf(actor)) do
         local s = snapshot(w)
         bodies[#bodies + 1] = s
-        points[#points + 1] = G.mapPoint(a, b, s.pos)
+        points[#points + 1] = G.add(G.mapPoint(a, b, s.pos), G.mul(b.F, push))
     end
     if try("simula", function() return root:IsSimulatingPhysics(none) end) then table.insert(bodies, 1, snapshot(root)) end
     local move, wv = actor.AstroMovementComponent, nil
     if ok(move) then wv = vec(move.Velocity) else move = nil end
 
     local lift = #points > 0 and try("altura", liftFor, points, to, ignore) or 0
-    local raise = G.mul(b.U, lift)
+    local raise = G.add(G.mul(b.U, lift), G.mul(b.F, push))
     place(actor, G.add(G.mapPoint(a, b, loc(actor)), raise), G.mapRot(a, b, rotOf(actor)))
     for _, s in ipairs(bodies) do
         s.comp:K2_SetWorldLocationAndRotation(G.add(G.mapPoint(a, b, s.pos), raise), G.mapRot(a, b, s.rot), false, {}, true)
@@ -131,7 +152,8 @@ local function cross(pc, m, from, to)
     portal.solid(to, false)
     local ignore = { to.arch, to.back, to.quad, pc.Pawn }
     for _, a in ipairs(group) do ignore[#ignore + 1] = a end
-    for _, a in ipairs(group) do try("carry", carry, a, from, to, ignore) end
+    local push = #group > 1 and try("sitio para el convoy", pushOut, group, from, to, ignore) or 0
+    for _, a in ipairs(group) do try("carry", carry, a, from, to, ignore, push) end
     local pawn = pc.Pawn
     local mine = m.pawn
     if m.vehicle and ok(pawn) then
