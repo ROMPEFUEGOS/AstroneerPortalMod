@@ -67,11 +67,23 @@ local function connect(p, a, b, g)
     local keep, pos, rot = g.BreakDistance, loc(b.actor), rotOf(b.actor)
     local f, q = p.frame, p.other.frame
     g.BreakDistance = 1e9
+    -- Junto a la entrada puede haber otros a los que también se engancharía: por un momento no admiten.
+    local ghost, others = G.mapPoint(q, f, b.P), {}
+    for _, c in ipairs(all("TetherAttachComponent")) do
+        try("apartar anclaje", function()
+            local o = c:GetOwner()
+            if c:GetAddress() ~= a.id and c:GetAddress() ~= b.id and ok(o) and c.CanAttach == true and G.dist(loc(o), ghost) < 6000 then
+                others[#others + 1] = c
+                c.CanAttach = false
+            end
+        end)
+    end
     try("unir anclajes", function()
         place(b.actor, G.mapPoint(q, f, pos), G.mapRot(q, f, rot))
         b.post:AttachTethers(false)
     end)
     try("devolver anclaje", place, b.actor, pos, rot)
+    for _, c in ipairs(others) do try("devolver anclaje", function() c.CanAttach = true end) end
     g.BreakDistance = keep
     local done = connected(a, b)
     log("anclajes %s + %s: %s", name(a.actor), name(b.actor), done and "unidos a través del portal" or "el juego no los ha unido directamente")

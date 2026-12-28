@@ -8,9 +8,11 @@ local S = {
     dir = DIR, cfg = cfg, win = cfg.window,
     SPOT_TOL = 300, -- margen en cm para reconocer un objeto por su posición guardada
     decor = {},     -- rótulo y panel por arco; no depende de las parejas
-    known = {},     -- arcos ya vistos
+    known = {},     -- arcos ya vistos y dónde estaban
+    born = os.clock(), -- cuándo se entró en la partida
     samples = {},   -- arcos de muestra (catálogo, impresora)
     join = nil,     -- unión en curso: función que se llama en cada frame hasta que se retira
+    abort = nil,    -- la deja como estaba si hay que cortarla a medias
 }
 
 -- Todo lo que depende de las parejas de portales presentes.
@@ -19,6 +21,7 @@ function S.reset()
     S.paths = {}   -- vías y andamios que atraviesan un portal
     S.tethers = {} -- cables de anclaje que atraviesan un portal
     S.cables = {}  -- cables eléctricos y de automatización que atraviesan un portal
+    S.loose = {}   -- objetos sueltos en movimiento cerca de un portal
     S.arms = {}    -- brazos automáticos con sus zonas de recoger y dejar
     S.failed, S.posts, S.cars, S.spawned, S.nets = {}, {}, {}, {}, {}
     S.nextScan, S.nextPosts, S.nextGuide = 0, 0, 0
@@ -29,6 +32,7 @@ end
 function S.newWorld()
     S.reset()
     S.known, S.samples = {}, {}
+    S.born = os.clock()
 end
 
 function S.readFile(name)

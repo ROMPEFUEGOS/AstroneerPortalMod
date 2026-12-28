@@ -5,6 +5,7 @@
 -- distancia según su BreakDistance: se amplía solo en los que cruzan, y aquí se vigila el largo.
 -- Los cables que tiran de los objetos (enganche de vehículos, cabrestante) no se admiten.
 local rope = require("rope")
+local channel = require("channel")
 local G = require("geom")
 local S = require("state")
 local E = require("engine")
@@ -18,7 +19,7 @@ local GRACE = 0.4                  -- margen entre la última guía y el momento
 local held, shown                  -- cable en la mano y su guía
 local nextFind, nextSlots, nextSync = 0, 0, 0
 local spots = {}                   -- tomas candidatas al otro lado
-local tries = {}                   -- intentos de rehacer cada cable guardado
+local tries = {}                   -- intentos de rehacer cada cable guardado y cuándo toca el siguiente
 
 ---------------------------------------------------------------- lectura
 
@@ -37,12 +38,14 @@ local function read(c)
         held = loose and not c.Built and not data.Destroying and not data.bIsRetracting }
 end
 
--- Portal junto al que está un punto.
-local function portalAt(pos, reach)
+-- Portales delante de los que está un punto; el jugador puede estar en cualquiera de los dos lados.
+local function portalsAt(pos, reach)
+    local out = {}
     for _, p in ipairs(S.portals) do
         local l = G.toLocal(p.frame, pos)
-        if p.ready and l.X > 0 and G.len(l) < reach and not p.loose and not p.other.loose then return p end
+        if (p.ready or p.other.ready) and l.X > 0 and G.len(l) < reach and not p.loose and not p.other.loose then out[#out + 1] = p end
     end
+    return out
 end
 
 local function findHeld()
@@ -51,7 +54,8 @@ local function findHeld()
         if x and x.held then
             x.limit = x.wire and c.ComponentBreakDistance or c.BreakDistance
             x.owner = x.from.Component:GetOwner()
-            x.p = portalAt(at(x.from), x.limit)
+            x.near = portalsAt(at(x.from), x.limit)
+            x.p = x.near[1]
             if x.p then return x end
         end
     end
@@ -106,21 +110,20 @@ local function actuatorsNear(q, x)
 end
 
 -- La toma a la que se apunta: el enchufe sigue al cursor, así que la mirada pasa por él.
-local function aimed(x, eye)
-    local p = x.p
+local function aimed(x, eye, p)
     local tip = ok(x.conn.TargetPoint) and vec(x.conn.TargetPoint:K2_GetComponentLocation())
     if not tip then return end
     local ray = G.sub(tip, eye)
     local n, best = G.len(ray), nil
     if n < 1 then return end
     local s = at(x.from)
-    for _, t in ipairs(spots) do
+    for _, t in ipairs(spots[p] or {}) do
         if ok(t.ref and t.ref.Component or t.comp) then
             local d = G.sub(G.mapPoint(p.other.frame, p.frame, t.pos), eye)
             local c = G.dot(d, ray) / (G.len(d) * n)
             if c > AIM and (not best or c > best.c) then
                 local w = rope.curve(p, s, t.pos, SAG)
-                if w and G.dist(w.s, w.e) < x.limit then best = { c = c, t = t, w = w } end
+                if w and G.dist(w.s, w.e) < x.limit then best = { c = c, t = t, w = w, p = p } end
             end
         end
     end
@@ -188,6 +191,7 @@ end
 
 local function connect(pc, x, t)
     local p = x.p
+    if not channel.paired(p) then toast(pc, "El canal del portal está cambiando: espera un momento"); return end
     if x.wire then
         -- El cable de automatización lo termina el que está en la mano: si ya no existe, no se puede.
         if not ok(x.conn) then return end
@@ -251,6 +255,7 @@ function T.drop()
     held = nil
     for i = #S.cables, 1, -1 do remove(i, false) end
     nextFind, nextSlots, nextSync = 0, 0, 0
+    tries = {}
 end
 
 local function redraw(world, t, w)
@@ -295,8 +300,8 @@ local function syncWires(world)
     for _, comp in ipairs(all("ActuatorComponent")) do
         local o = comp:GetOwner()
         local s = ok(o) and loc(o)
-        local p = s and portalAt(s, 3500)
-        if p then
+        local near = s and portalsAt(s, 3500) or {}
+        if #near > 0 then
             local n = 0
             comp.Connections.Connectors:ForEach(function(_, e)
                 local k = e:get()
@@ -305,7 +310,12 @@ local function syncWires(world)
                 local target = ok(k.TargetComponent) and k.TargetComponent:GetOwner()
                 local to = ok(target) and loc(target)
                 if not to or G.dist(s, to) < 3500 then return end
-                local w = rope.curve(p, G.add(s, G.mul(vec(o:GetActorUpVector()), 40)), G.add(to, G.mul(vec(target:GetActorUpVector()), 40)), SAG)
+                local p, w
+                for _, q in ipairs(near) do
+                    if not w and G.len(G.toLocal(q.other.frame, to)) < 7000 then
+                        p, w = q, rope.curve(q, G.add(s, G.mul(vec(o:GetActorUpVector()), 40)), G.add(to, G.mul(vec(target:GetActorUpVector()), 40)), SAG)
+                    end
+                end
                 if w then live[#live + 1] = { key = comp:GetAddress() .. " " .. target:GetAddress(), p = p, w = w, comp = comp } end
             end)
             for _, x in ipairs(live) do if x.comp == comp then x.only = n == 1 end end
@@ -329,20 +339,25 @@ local function syncWires(world)
     end
     for i = #S.cables, 1, -1 do
         local t = S.cables[i]
-        if t.wire and not t.seen then remove(i, false); log("cable de automatización retirado") end
+        if t.wire and not t.seen and (t.near.ready or t.near.other.ready) then remove(i, false); log("cable de automatización retirado") end
         t.seen = nil
     end
 end
 
 -- Al cargar, el juego corta los cables demasiado largos: se vuelven a poner los guardados.
 local function restore()
-    local missing = {}
+    local missing, now = {}, os.clock()
     for _, p in ipairs(S.portals) do
         if p.ready or p.other.ready then
             for _, s in ipairs(p.link.cables or {}) do
-                local have = s.near ~= p.side or (tries[s] or 0) >= 5
+                local have = s.near ~= p.side or tries[s] and now < tries[s].at
                 for _, t in ipairs(S.cables) do have = have or t.saved == s end
-                if not have then missing[#missing + 1] = { p = p, s = s }; tries[s] = (tries[s] or 0) + 1 end
+                if not have then 
+                    -- Los objetos pueden tardar en cargar: se insiste cada vez menos, pero no se olvida.
+                    local n = tries[s] and tries[s].n + 1 or 1
+                    tries[s] = { n = n, at = now + math.min(60, 2 ^ (n - 1)) }
+                    missing[#missing + 1] = { p = p, s = s }
+                end
             end
         end
     end
@@ -374,13 +389,8 @@ local function restore()
             end
             c = c or plug(m.from, m.to, m.class)
             log("cable guardado: %s", c and "puesto de nuevo" or "el juego no lo ha creado")
-            if c then track(m.p, m.from, m.to, c, m.s.limit, m.s) end
-        elseif tries[m.s] >= 5 then
-            log("cable guardado: no se encuentran sus tomas; se olvida")
-            local list = m.p.link.cables
-            for k = #list, 1, -1 do if list[k] == m.s then table.remove(list, k) end end
-            S.saveLinks()
-        end
+            if c then tries[m.s] = nil; track(m.p, m.from, m.to, c, m.s.limit, m.s) end
+        elseif tries[m.s].n == 5 then log("cable guardado: aún no se encuentran sus tomas") end
     end
 end
 
@@ -401,10 +411,15 @@ local function follow(pc, now)
     if how == "mano" then
         if now >= nextSlots then
             nextSlots = now + 2
-            spots = x.wire and actuatorsNear(x.p.other, x) or slotsNear(x.p.other, x)
+            spots = {}
+            for _, p in ipairs(x.near) do spots[p] = x.wire and actuatorsNear(p.other, x) or slotsNear(p.other, x) end
         end
-        local pick = aimed(x, vec(pc.PlayerCameraManager:GetCameraLocation()))
-        if pick then guide(pc:GetWorld(), x, pick); x.last, x.lastPick = now, pick.t
+        local eye, pick = vec(pc.PlayerCameraManager:GetCameraLocation()), nil
+        for _, p in ipairs(x.near) do
+            local k = aimed(x, eye, p)
+            if k and (not pick or k.c > pick.c) then pick = k end
+        end
+        if pick then x.p = pick.p; guide(pc:GetWorld(), x, pick); x.last, x.lastPick = now, pick.t
         elseif shown and now - (x.last or 0) > GRACE then T.hide() end
         return
     end

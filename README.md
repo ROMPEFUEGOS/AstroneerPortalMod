@@ -19,7 +19,9 @@ Mod Lua para UE4SS v4.0.0 más un `.pak` propio con el objeto «Portal XL». No 
 - Trenes: cada vagón está en su lado del portal aunque el tren vaya a medio cruzar.
 - Vehículos con remolques: cruzan todos a la vez con el primero. Si detrás de la salida no caben (una pared, un monte), el convoy sale más adelante.
 - Brazo automático: si su zona de recoger o de dejar cae detrás de la entrada, trabaja con lo que haya en ese sitio al otro lado.
-- `config.lua` admite `autoRails`, `tethers`, `cables`, `arms`, `farSky` y `autoLock` (`false` los desactiva).
+- Repetidor de proximidad: si su alcance asoma por el portal, activa también lo que haya al otro lado.
+- Objetos sueltos (lanzados, caídos, rodando) y lo que se lleva en la mano: cruzan.
+- `config.lua` admite `autoRails`, `tethers`, `cables`, `arms`, `repeaters`, `loose`, `farSky` y `autoLock` (`false` los desactiva).
 
 ## Qué conexiones cruzan
 | Conexión del juego | Cruza | Motivo |
@@ -30,6 +32,9 @@ Mod Lua para UE4SS v4.0.0 más un `.pak` propio con el objeto «Portal XL». No 
 | `VehiclePowerCable_Streaming` y T2, `WinchConnection` | No | Tiran físicamente del objeto y lo arrastrarían hasta el otro portal. Un remolque ya enganchado cruza con su vehículo |
 | `SedimentHose` | No | Va de la mochila a la herramienta y viaja con el jugador |
 | `PipelineFaucet` | No | No se ha encontrado ningún objeto que la use |
+
+## Qué no pasa por el portal
+Explosiones, luz, taladros y pavimentadora actúan donde están de verdad, no al otro lado. El dron del modo creativo no cruza.
 
 ## Instalación
 Preparado para Linux con Steam y Proton. El objeto del catálogo no se incluye porque contiene datos del juego: se genera desde tu propia copia.
@@ -61,10 +66,12 @@ Comprobado en el juego:
 Sin comprobar en el juego (solo en la simulación de `tests/smoke.lua` o ni eso):
 - Guía de vías, unión rápida y orientación del vagón entre planetas.
 - Andamios, anclajes, cables eléctricos y de automatización, y sus bloqueos.
-- Trenes de varios vagones, tractor con remolques y brazo automático a través del portal.
+- Trenes de varios vagones, tractor con remolques, brazo automático, repetidor de proximidad, VTOL, objetos sueltos y objeto en la mano a través del portal.
+- Estación y cruce de raíles junto a un portal.
+- Reparación de un poste si la partida se guarda a media unión (`moves.lua`).
 - Que los cables guardados se vuelvan a conectar al cargar.
 - Coste en survival (10000 bytes, 4 de tungsteno).
-- Guardar y cargar con vía; rover entre planetas, objetos sueltos y multijugador.
+- Guardar y cargar con vía; rover entre planetas y multijugador.
 
 Tras actualizar el mod hay que reiniciar el juego.
 
@@ -76,7 +83,7 @@ Todo en `PortalArch/Scripts/`. El estado común vive en `state.lua` y solo `engi
 - Base: `geom` (geometría pura), `links` (formato de guardado), `state`, `engine` (registro, errores, búsquedas).
 - Portal: `channel`, `panel`, `scan` (encuentra arcos y forma parejas), `portal`, `view`, `planet`, `crossing`, `guard` (qué impide moverlo).
 - Vías y andamios: `kinds` (diferencias entre los dos), `curves`, `paths`, `joiner`, `guide`.
-- `trains` (vagones) y `arms` (brazo automático).
+- `trains` (vagones), `arms` (brazo automático), `repeaters` (repetidor de proximidad) y `loose` (objetos sueltos).
 - Anclajes y cables: `rope` (dibujo común), `tethers`, `cables`.
 - `main` (bucle y teclas) y `diagnose` (F9).
 

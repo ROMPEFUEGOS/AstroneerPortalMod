@@ -7,7 +7,9 @@ local paths = require("paths")
 local tethers = require("tethers")
 local cables = require("cables")
 local arms = require("arms")
+local repeaters = require("repeaters")
 local guide = require("guide")
+local joiner = require("joiner")
 local panel = require("panel")
 local crossing = require("crossing")
 local G = require("geom")
@@ -46,11 +48,13 @@ local function cleanup()
 end
 
 function M.teardown()
+    if S.abort then try("cortar unión", S.abort) end
     planet.dim()
     guide.hide()
     tethers.drop()
     cables.drop()
     arms.drop()
+    repeaters.drop()
     paths.drop()
     for _, p in ipairs(S.portals) do
         if ok(p.arch) then
@@ -58,7 +62,7 @@ function M.teardown()
             portal.anchor(p, false)
         end
     end
-    E.destroy(S.spawned)
+    E.destroyAll()
     S.reset()
 end
 
@@ -88,6 +92,8 @@ function M.scan(world)
         if spot then arches[#arches + 1] = { actor = a, spot = spot, panel = panel } end
     end
     S.arches = arches
+    local early = os.clock() - S.born < 30
+    if early then try("reparar postes", joiner.repair) end
 
     -- Un arco que se mueve sigue siendo el mismo portal.
     for _, p in ipairs(S.portals) do
@@ -105,16 +111,19 @@ function M.scan(world)
 
     for _, x in ipairs(arches) do
         x.channel = try("canal", channel.get, x.actor) or 0
-        if x.channel == 0 and not S.known[x.actor:GetAddress()] then
+        local was = S.known[x.actor:GetAddress()]
+        if was and x.channel > 0 and not L.near(was, x.spot, 20) then channel.set(x.actor, x.channel, was) end
+        -- Solo al entrar en la partida: un arco nuevo puesto donde hubo otro empieza sin canal.
+        if x.channel == 0 and not was and early then
             local _, c = channel.copyOf(x.spot)
-            if c then
+            if c and #channel.others(x.actor, c.channel) < 2 then
                 x.channel = c.channel
                 channel.set(x.actor, c.channel)
                 log("canal %d recuperado de la copia: el juego no lo había guardado", c.channel)
             end
         end
         if not S.known[x.actor:GetAddress()] then log("arco %s canal %d", x.actor:GetFName():ToString(), x.channel) end
-        S.known[x.actor:GetAddress()] = true
+        S.known[x.actor:GetAddress()] = x.spot
     end
     -- Dos portales con el mismo canal forman pareja; el panel no deja que entre un tercero.
     local want, groups = {}, {}
@@ -126,10 +135,14 @@ function M.scan(world)
     end
     for n, g in pairs(groups) do
         if #g >= 2 then
+            -- Si por lo que sea hay más de dos, manda la pareja que ya existía.
             local a, b, k = g[1], g[2], nil
             for _, l in ipairs(S.links) do
-                if L.near(l.a, a.spot, S.SPOT_TOL) and L.near(l.b, b.spot, S.SPOT_TOL) then k = l
-                elseif L.near(l.a, b.spot, S.SPOT_TOL) and L.near(l.b, a.spot, S.SPOT_TOL) then k = l; a, b = b, a end
+                local x, y
+                for _, o in ipairs(g) do
+                    if L.near(l.a, o.spot, S.SPOT_TOL) then x = o elseif L.near(l.b, o.spot, S.SPOT_TOL) then y = o end
+                end
+                if x and y then a, b, k = x, y, l end
             end
             if not k then
                 L.link(S.links, a.spot, b.spot, S.SPOT_TOL)

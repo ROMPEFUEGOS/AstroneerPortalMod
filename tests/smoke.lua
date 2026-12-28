@@ -103,7 +103,7 @@ end
 for i, a in ipairs({ A, B }) do pl[a] = planet(i) end
 local ready = true
 local statics = obj({
-    GetPlanet = function(_, a) if a == pawn then return pawn.pos.X > 5e5 and pl[B] or pl[A] end return pl[a] end,
+    GetPlanet = function(_, a) if a == pawn then return pawn.pos.X > 5e5 and pl[B] or pl[A] end return pl[a] or a.pos and (a.pos.X > 5e5 and pl[B] or pl[A]) end,
     IsTerrainReadyAtLocation = function() return ready end,
     CreateDynamicMaterialInstance = function() return obj() end,
     CreateRenderTarget2D = function() return obj() end,
@@ -167,7 +167,9 @@ local function tone(r) return { FillColor = { R = r, G = 0, B = 0, A = 1 }, RimC
 local net = obj({ RailDeformDefaultParams = { Intensity = 7 }, MinRailAttachDistance = 1000, MaxRailAttachDistance = 5000, RailAttachMaxAngleDegrees = 120,
     PercentageOfMaxDistanceToShowGoodIndicator = 0.7, ConnectionIndicatorColors = tone(1), ConnectionIndicatorColorsOptimal = tone(2), ConnectionIndicatorColorsInvalid = tone(3) })
 net.ReplicatedRailConnections = { Items = list(conns) }
+local noMesh = false
 net.RailConnectionLocalData = { ForEach = function(_, f)
+    if noMesh then return end
     for _, c in ipairs(conns) do f({ get = function() return c.ConnectionId end }, { get = function() return { Spline = native, CollisionMeshes = list({}) } end }) end
 end }
 local comps = {}
@@ -205,11 +207,12 @@ cars = { car }
 car.ReplicatedMovementData = { CurrentRailConnectionID = -1, DistanceFromTargetPost = 0 }
 function FindAllOf(c)
     if c == "RailNetwork" then return { net } elseif c == "SplineMeshComponent" then return { native, stub } elseif c == "RailPostComponent" then return comps elseif c == "RailCarBase" then return cars end
+    if c == "AstroPlanet" then return { pl[A], pl[B] } end
     if c == "VehicleBase" then return { rover } elseif c == "PlayController" then return { pc } elseif c == "PortalArch_C" then return { A, B, sample } elseif c == "GenericSelectorControlPanel_C" then return panels end
 end
 local classes = {}
 function StaticFindObject(path)
-    if path:match("TextRenderActor$") then
+    if path:match("TextRenderActor$") or path:match("RailCarBase$") or path:match("VtolItem$") or path:match("%.VehicleBase$") then
         classes[path] = classes[path] or obj({ path = path })
         return classes[path]
     end
@@ -227,7 +230,7 @@ local lines, realprint, realopen = {}, print, io.open
 print = function(s) lines[#lines + 1] = s end
 local disk = {}
 io.open = function(path, mode)
-    if not path:match("PortalArch.log$") and not path:match("links.lua$") and not path:match("channels.lua$") then return realopen(path, mode) end
+    if not path:match("PortalArch.log$") and not path:match("links.lua$") and not path:match("channels.lua$") and not path:match("moves.lua$") then return realopen(path, mode) end
     if mode == "r" then if not disk[path] then return nil end; return { read = function() return disk[path] end, close = function() end } end
     return { write = function(_, ...) if path:match("%.lua$") then disk[path] = table.concat({ ... }) end end, close = function() end }
 end
@@ -375,8 +378,30 @@ hooks.OnNavigateRightBP({ get = function() return panel end })
 check(A.ItemComponent.StartingAmount == had, "con una vía puesta no cambia de canal")
 hooks.PressBigButton({ get = function() return panel end })
 check(A.lock.REP_LockdownEnabled, "con una vía puesta no se suelta")
+local kept = conns[1]
 conns[1] = nil; clock = clock + 3; step()
 check(spawned[before + 1].dead and not native.hidden, "al quitar la vía se limpia")
+-- Una partida anterior a quitarla: la unión existe y el mod no la tiene apuntada. Su malla tarda en salir.
+local state_ = require("state")
+conns[1], noMesh = kept, true; clock = clock + 3; step()
+check(#state_.paths == 0, "sin malla todavía no la dibuja")
+noMesh = false; clock = clock + 3; step()
+check(#state_.paths == 1 and native.hidden, "la recupera cuando aparece")
+hooks.OnNavigateRightBP({ get = function() return panel end })
+check(A.ItemComponent.StartingAmount == had, "y vuelve a bloquear el canal")
+conns[1] = nil; clock = clock + 3; step()
+-- Unión cortada a medias: el poste y la excavación vuelven a su sitio.
+for _, a in ipairs(posts) do a.state = 3 end
+posts[1].pos = G.v(1250, 0, 0)
+for _ = 1, 900 do if not state_.join then step() end end
+check(state_.join and posts[2].pos.X < 5e5, "el poste está fuera de su sitio mientras se une")
+local ghost = posts[2].pos
+state_.abort(); for _, a in ipairs(posts) do a.state = 2 end
+check(not state_.join and G.dist(posts[2].pos, G.v(1e6, 1300, 0)) < 1 and net.RailDeformDefaultParams.Intensity == 7, "al cortarla todo vuelve a su sitio")
+conns[1] = nil; clock = clock + 3; step()
+posts[2].pos, state_.born = ghost, clock; clock = clock + 3; step()
+check(G.dist(posts[2].pos, G.v(1e6, 1300, 0)) < 1, "si la partida se guardó así, se repara al entrar")
+posts[1].pos = G.v(1200, 0, 0); conns[1] = nil; A.pos, A.sim = G.v(0, 0, 0), false; clock = clock + 3; step(2)
 
 -- Andamio: igual que la vía, pero se pisa.
 for _, a in ipairs(posts) do a.state = 2 end
@@ -550,8 +575,16 @@ require("cables").drop() -- como al cargar la partida: el juego ya lo ha cortado
 check(put.SplineMeshComponent.vis, "al soltar el portal devuelve la malla del juego")
 put.dead = true; clock = clock + 1.1; step(2)
 check(plugged == 2 and stored(), "al cargar lo vuelve a conectar")
+local socks = sockets
+for i = 1, 7 do -- rehacer portales muchas veces, con las tomas tardando en cargar
+    require("cables").drop(); wires[#wires].dead = true; sockets = {}
+    for _ = 1, 40 do clock = clock + 0.5; step() end
+    check(plugged == 1 + i and stored(), "sin tomas espera y no lo olvida")
+    sockets = socks; clock = clock + 61; step(2)
+    check(plugged == 2 + i, "y lo repone al aparecer, vez " .. i)
+end
 wires[#wires].dead = true; clock = clock + 1.1; step(2); clock = clock + 1.1; step(2)
-check(plugged == 2 and not stored(), "si lo desconecta el jugador no vuelve")
+check(plugged == 9 and not stored(), "si lo desconecta el jugador no vuelve")
 for _, a in ipairs({ table.unpack(spawned, before + 1) }) do check(a.dead, "no quedan trozos de cable") end
 
 -- Automatización: el cable de la mano es el que se termina, justo al soltarlo.
@@ -574,6 +607,9 @@ clock = clock + 1.1; step(2)
 check(#spawned == before + 2 and not source.CableMeshes.vis, "dibuja el cable de automatización")
 hooks.OnNavigateRightBP({ get = function() return panel end })
 check(A.ItemComponent.StartingAmount == had, "con un cable de automatización no cambia de canal")
+pawn.pos = G.v(1e6, 500, 50); clock = clock + 1.1; step(2); clock = clock + 1.1; step(2)
+check(#require("state").cables == 1 and not source.CableMeshes.vis, "desde el otro lado se sigue viendo y vigilando")
+pawn.pos = G.v(600, 0, 50); clock = clock + 1.1; step(2)
 links[1] = nil; clock = clock + 1.1; step(2)
 check(spawned[before + 1].dead and source.CableMeshes.vis, "al quitarlo se limpia")
 sockets, brains, wires = {}, {}, {}
@@ -624,7 +660,98 @@ for _, wall in ipairs({ false, true }) do
     check(math.abs(trailer.pos.Y - (wall and 300 or -390)) < 1e-3, "remolque en y=" .. trailer.pos.Y)
 end
 statics.LineTraceSingle = nil
+-- Convoy largo: el último aparece a más de 15 m por detrás de la salida y también tiene que poder pasar.
+local ST, Rail, Vtol, Base = require("state"), StaticFindObject("/Script/Astro.RailCarBase"), StaticFindObject("/Script/Astro.VtolItem"), StaticFindObject("/Script/Astro.VehicleBase")
+local function kindOf(...) local t = { ... }; return function(_, c) for _, x in ipairs(t) do if x == c then return true end end return false end end
+trailer.IsA = kindOf(Base)
+local before6 = FindAllOf
+FindAllOf = function(c) if c == "VehicleBase" then return { rover, trailer } end return before6(c) end
+pawn.pos = G.v(500, 500, 50); drive(9e5); clock = clock + 5; step(2)
+drive(300); trailer.pos = G.v(2000, 100, 50); clock = clock + 3; step(2)
+drive(-10); trailer.pos = G.v(1690, 100, 50); step()
+check(trailer.pos.X > 9e5 and trailer.pos.Y < -1500, "el último sale lejos")
+for y = -1600, 100, 100 do
+    trailer.pos = G.v(1e6 + 100, y, 50); rover.pos = G.v(1e6 + 5000, 0, 50); pawn.pos = G.v(1e6 + 1300, 900, 50); step()
+    for _, p in ipairs(ST.portals) do if p.arch == B then check(p.back.collision == 0, "la espalda no lo frena en y=" .. y) end end
+end
 FindAllOf = before5
+
+-- Avión: guarda su velocidad aparte. Y lo que se lleva en la mano pasa con quien lo lleva.
+local plane = actor("VTOL", G.v(400, 0, 300))
+plane.IsA = kindOf(Base, Vtol)
+plane.MovementComponent = obj({ Velocity = G.v(-800, 0, 0) })
+FindAllOf = function(c) if c == "VehicleBase" then return { plane } end return before5(c) end
+pawn.pos = G.v(500, 500, 50); clock = clock + 5; step(2)
+plane.pos = G.v(-20, 0, 300); step()
+check(plane.pos.X > 9e5 and math.abs(plane.MovementComponent.Velocity.Y - 800) < 1e-3, "el avión sale volando hacia delante")
+FindAllOf = before5
+local thing = actor("EnLaMano", G.v(-200, 0, 100))
+pawn.HeldItem = thing
+pawn.pos = G.v(100, 0, 50); step(2); pawn.pos = G.v(-10, 0, 50); step()
+check(pawn.pos.X > 9e5 and G.dist(thing.pos, G.v(1e6, 200, 100)) < 1e-3, "lo que lleva en la mano cruza con él")
+pawn.HeldItem = nil
+
+-- Objetos sueltos: los que ruedan cruzan; los quietos ni se miran.
+local ball, rock = actor("Pelota", G.v(300, 0, 100)), actor("Piedra", G.v(300, 200, 100))
+for _, a in ipairs({ ball, rock }) do a.GetMotionState = function() return 0 end; a.GetVelocity = function() return a == ball and G.v(-500, 0, 0) or G.v(0, 0, 0) end end
+statics.SphereOverlapActors = function(_, _, at, r, _, _, _, out)
+    for _, a in ipairs({ ball, rock }) do if G.dist(a.pos, at) < r then out[#out + 1] = { type = function() return "RemoteUnrealParam" end, get = function() return a end } end end
+end
+pawn.pos = G.v(500, 500, 50); clock = clock + 3; step(2)
+check(#ST.loose == 1, "solo sigue al que se mueve")
+ball.pos = G.v(-15, 0, 100); step()
+check(G.dist(ball.pos, G.v(1e6, 15, 100)) < 1e-3, "la pelota cruza")
+statics.SphereOverlapActors = nil; clock = clock + 1; step()
+
+-- Repetidor de proximidad: repite la búsqueda al otro lado una sola vez y recoge su esfera.
+local rep = actor("Repetidor", G.v(300, 0, 50))
+local ball_ = zone(rep.pos); ball_.GetScaledSphereRadius = function() return 600 end
+ball_.RelativeLocation = G.v(0, 0, 0)
+ball_.K2_SetWorldLocation = function(_, p) ball_.pos = p end
+ball_.K2_SetRelativeLocation = function(_, p) ball_.pos = G.add(rep.pos, p) end
+local fired = 0
+rep.ShapeCastCollision = ball_
+rep.Actuator = obj({ AuthorityScheduleActuation = function() fired = fired + 1; calls.at = ball_.pos end })
+FindAllOf = function(c) if c == "Actuator_Proximity_C" then return { rep } end return before5(c) end
+clock = clock + 3; step(2)
+local onUse = hooks["BndEvt__Actuator_K2Node_ComponentBoundEvent_0_Signal__DelegateSignature"]
+local function use() onUse({ get = function() return rep end }) end
+use(); step()
+check(fired == 1 and G.dist(calls.at, G.v(1e6, -300, 50)) < 1e-3, "busca también al otro lado")
+local other = actor("Repetidor2", G.v(1e6, 300, 50))
+other.ShapeCastCollision = zone(other.pos); other.ShapeCastCollision.GetScaledSphereRadius = function() return 600 end
+other.Actuator = rep.Actuator
+onUse({ get = function() return other end }); step()
+check(fired == 1, "el repetidor del otro lado no devuelve la misma activación")
+use(); clock = clock + 0.2; step()
+check(fired == 1 and G.dist(ball_.pos, rep.pos) < 1e-3, "su propia repetición no cuenta y la esfera vuelve")
+clock = clock + 1; use(); step(); require("repeaters").drop()
+check(fired == 2 and G.dist(ball_.pos, rep.pos) < 1e-3, "al separar los portales también vuelve")
+rep.pos = G.v(900, 0, 50); ball_.pos = rep.pos; clock = clock + 1; use(); step()
+check(fired == 2, "lejos del portal no hace nada")
+FindAllOf = before5
+
+-- Dos portales tan juntos que las dos imágenes de la vía se cruzan: se cambia de lado una sola vez.
+do
+    local pa = { side = "a", arch = A, frame = G.frame(G.v(0, 0, 0), G.v(1, 0, 0), G.v(0, 1, 0), G.v(0, 0, 1), 1) }
+    local pb = { side = "b", arch = B, frame = G.frame(G.v(1000, -1500, 0), G.v(0, 1, 0), G.v(-1, 0, 0), G.v(0, 0, 1), 1), other = pa }
+    pa.other = pb
+    local r = { id = 5, near = pa, curve = { s = G.v(2000, 0, 0), st = G.v(-4000, 0, 0), e = G.v(-2000, 0, 0), et = G.v(-4000, 0, 0) } }
+    local wagon, turned = actor("Vagon2", G.v(1990, 0, 0)), 0
+    pawn.GetAttachParentActor = function() return wagon end
+    local keep = pc.SetControlRotation
+    pc.SetControlRotation = function() turned = turned + 1 end
+    for i = 0, 400 do
+        local at = G.v(1990 - i * 9.9, 0, 0)
+        wagon.pos = at
+        require("trains").arrange(pc, r, { wagon }, { wagon })
+        check(G.dist(wagon.pos, at.X >= -5 and at or G.mapPoint(pa.frame, pb.frame, at)) < 1, "vagón en su lado en x=" .. at.X)
+        require("trains").arrange(pc, r, { wagon }, { wagon })
+    end
+    for _, a in pairs(ST.spawned) do check(not a.dead, "las piezas destruidas no se quedan apuntadas") end
+    check(turned == 1, "la cámara gira una vez y no " .. turned)
+    pc.SetControlRotation, pawn.GetAttachParentActor = keep, function() return nil end
+end
 
 -- Un rover a medio cruzar.
 drive(200); clock = clock + 3; step(2)
@@ -632,7 +759,14 @@ hooks.OnNavigateRightBP({ get = function() return panel end })
 check(A.ItemComponent.StartingAmount == had, "con un rover en medio no cambia de canal")
 drive(9e5); clock = clock + 3; step(2)
 
-pawn.pos = G.v(1e6, 500, 50); keys.F8(); clock = clock + 3; step()
+pawn.pos = G.v(1e6, 500, 50); arm.pos = G.v(500, 0, 50)
+arm.DropoffCollider.pos, arm.PickupCollider.pos = G.v(-100, 0, 50), G.v(1100, 0, 50)
+FindAllOf = function(c) if c == "AutoCrane" then return { arm } end return before5(c) end
+clock = clock + 3; step(2)
+check(arm.DropoffCollider.pos.X > 9e5, "el brazo vuelve a trabajar al otro lado")
+keys.F8(); clock = clock + 3; step()
+check(G.dist(arm.DropoffCollider.pos, G.v(-100, 0, 50)) < 1e-3, "y al separar los portales recupera su zona")
+check(next(require("state").spawned) == nil, "no quedan piezas apuntadas")
 for _, a in ipairs(spawned) do check(a.dead, "separar limpia todo") end
 for _, a in ipairs(extras) do check(not a.dead, "rótulos y paneles se quedan") end
 -- Un tercer portal no puede entrar en un canal completo.
@@ -648,5 +782,12 @@ clock = clock + 3; step(2)
 local alive = 0
 for _, a in ipairs(extras) do if not a.dead then alive = alive + 1 end end
 check(alive == 2, "al desaparecer un arco se va su rótulo")
+-- Un arco nuevo donde antes hubo otro no hereda su canal.
+local S_ = require("state"); S_.born = clock
+A.pos = G.v(0, 6000, 0); clock = clock + 3; step()
+local D = actor("ArcoD", G.v(0, 0, 0)); pl[D] = pl[A]; D.GetMotionState = function() return 3 end; withPanel(D)
+FindAllOf = function(c) if c == "PortalArch_C" then return { A, C, D } end return find(c) end
+clock = clock + 3; step()
+check(D.ItemComponent.StartingAmount == 1, "el arco nuevo empieza sin canal")
 for _, l in ipairs(lines) do check(not l:find("ERROR"), "errores en el registro: " .. l) end
 realprint("smoke OK")

@@ -50,12 +50,17 @@ local function away(points, pos)
 end
 
 -- En qué espacio está puesto el vagón y en qué lado debería estar.
-local function where(r, pos)
+local function where(r, pos, before)
     local t = track(r)
     local a, b = away(t[1], pos), away(t[2], pos)
     if math.min(a, b) > FAR then return nil end
     local space = a <= b and r.near or r.near.other
-    return space, G.toLocal(space.frame, pos).X < -5 and space.other or space
+    local x = G.toLocal(space.frame, pos).X
+    local side = x < -5 and space.other or space
+    -- Con dos portales muy juntos, las dos imágenes de la vía se cruzan y la distancia no decide: solo
+    -- se cambia de lado en el propio plano.
+    if before and side ~= before and math.max(a, b) < 300 and math.abs(x) > 300 then return before, before end
+    return space, side
 end
 
 -- Coloca cada vagón de esta vía en su lado. Los vagones enganchados cuelgan unos de otros: al mover
@@ -64,9 +69,9 @@ function T.arrange(pc, r, cars, on)
     local moved, spots = {}, {}
     r.sides = r.sides or {}
     for _, c in ipairs(on) do
-        local space, side = where(r, loc(c))
+        local key = c:GetAddress()
+        local space, side = where(r, loc(c), r.sides[key])
         if space then
-            local key = c:GetAddress()
             if side ~= space then moved[key] = { space, side } end
             local before = r.sides[key]
             r.sides[key] = side

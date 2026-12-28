@@ -83,12 +83,23 @@ end
 function E.spawn(world, class, at, rot)
     local a = world:SpawnActor(static(class), at, rot)
     if not ok(a) then error("SpawnActor " .. class) end
-    S.spawned[#S.spawned + 1] = a
+    S.spawned[a:GetAddress()] = a
     return a
 end
 
 function E.destroy(list)
-    for _, a in ipairs(list or {}) do if ok(a) then try("destruir", function() a:K2_DestroyActor() end) end end
+    for _, a in ipairs(list or {}) do
+        if ok(a) then
+            S.spawned[a:GetAddress()] = nil
+            try("destruir", function() a:K2_DestroyActor() end)
+        end
+    end
+end
+
+function E.destroyAll()
+    local list = {}
+    for _, a in pairs(S.spawned) do list[#list + 1] = a end
+    E.destroy(list)
 end
 
 function E.mid(world, path)

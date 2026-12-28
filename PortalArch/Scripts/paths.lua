@@ -32,9 +32,9 @@ end
 local function twistOf(c, near, oneHere)
     local a, b, f, g = P.slotAt(c.from), P.slotAt(c.to), near.frame, near.other.frame
     if oneHere then b = G.mapSlot(g, f, b) else a = G.mapSlot(g, f, a) end
-    local _, t = G.link(a, b)
+    local w, t = G.link(a, b)
     t.up = G.toLocal(f, G.add(f.O, t.up))
-    return t
+    return t, w
 end
 
 function P.slotAt(ref)
@@ -98,6 +98,33 @@ function P.savedOf(p, kind)
     for _, s in ipairs(p.link.rails or {}) do if (s.kind or "rail") == kind.id then return s end end
 end
 
+-- Una unión que cruza y no está apuntada: pasa al cargar una partida anterior a haberla quitado, porque
+-- los apuntes son de todas las partidas. Se vuelve a deducir de los dos postes.
+local function adopt(net, kind, live)
+    if S.join then return end
+    local max = K.limits(kind, net).max
+    for _, c in ipairs(live) do
+        local one, two = loc(c.one), loc(c.two)
+        if not c.guide and G.dist(one, two) > max * 1.5 then
+            for _, p in ipairs(S.portals) do
+                local f = p.frame
+                local np, fp = G.toLocal(f, one), G.toLocal(p.other.frame, two)
+                if np.X > 0 and fp.X > 0 and G.len(np) < max and G.len(fp) < max and not P.savedOf(p, kind) then
+                    local twist, w = twistOf(c, p, true)
+                    local curve = G.mapRail(w, function(v) return G.toLocal(f, v) end, function(v) return G.toLocal(f, G.add(f.O, v)) end)
+                    local front = G.cut(curve)
+                    if front and G.inWindow(front.t0 == 0 and front.e or front.s, f.S, S.win) then
+                        p.link.rails = p.link.rails or {}
+                        table.insert(p.link.rails, { kind = kind.id, near = p.side, np = np, fp = fp, oneNear = true, curve = curve, twist = twist })
+                        S.saveLinks()
+                        log("%s %d: cruzaba sin estar apuntada; recuperada", kind.name, c.id)
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function syncKind(world, kind)
     local net = K.networkOf(kind)
     if not net then return end
@@ -120,6 +147,7 @@ local function syncKind(world, kind)
             end
         end
     end
+    try("recuperar", adopt, net, kind, live)
     for _, p in ipairs(S.portals) do
         for _, saved in ipairs(p.link.rails or {}) do
             local have = (saved.kind or "rail") ~= kind.id or saved.near ~= p.side or S.failed[saved]
@@ -127,7 +155,8 @@ local function syncKind(world, kind)
             if not have then
                 local function at(q, post, where) return G.dist(G.toLocal(q.frame, loc(post)), where) < S.SPOT_TOL end
                 for _, c in ipairs(live) do
-                    if not c.guide and ((at(p, c.one, saved.np) and at(p.other, c.two, saved.fp)) or (at(p, c.two, saved.np) and at(p.other, c.one, saved.fp))) then
+                    -- Recién cargada, la malla del juego puede tardar en aparecer: se espera a la siguiente.
+                    if not c.guide and K.nativeOf(kind, net, c.id) and ((at(p, c.one, saved.np) and at(p.other, c.two, saved.fp)) or (at(p, c.two, saved.np) and at(p.other, c.one, saved.fp))) then
                         local r = try("montar " .. kind.name, start, world, kind, net, p, saved, c)
                         if r then S.paths[#S.paths + 1] = r else S.failed[saved] = true end
                         break

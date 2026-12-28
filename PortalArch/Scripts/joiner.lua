@@ -3,7 +3,9 @@
 local K = require("kinds")
 local C = require("curves")
 local paths = require("paths")
+local channel = require("channel")
 local portal = require("portal")
+local L = require("links")
 local G = require("geom")
 local S = require("state")
 local E = require("engine")
@@ -123,6 +125,31 @@ local function bring(kind, net, ghost, a, b)
     log("%s: %d piezas del poste devueltas con él", kind.name, n)
 end
 
+-- Mientras se une, el poste de verdad está fuera de su sitio. Si justo entonces se guarda la partida, se
+-- guardaría así: cada movimiento se apunta y, al entrar, el que siga donde se dejó vuelve a su sitio.
+local function remember(kind, real, rot, ghost)
+    if not real or not ghost then return end
+    local list = L.decode(S.readFile("moves.lua") or "")
+    list[#list + 1] = { kind = kind.id, real = real, rot = rot, ghost = ghost }
+    while #list > 20 do table.remove(list, 1) end
+    S.writeFile("moves.lua", "return " .. L.data(list) .. "\n")
+end
+
+function J.repair()
+    if S.join then return end
+    for _, m in ipairs(L.decode(S.readFile("moves.lua") or "")) do
+        for _, c in ipairs(all(K.byId[m.kind].post)) do
+            local a = c:GetOwner()
+            local spot = ok(a) and channel.spotOf(a)
+            local to = spot and L.near(spot, m.ghost, 5) and channel.placeOf(m.real)
+            if to then
+                place(a, to, m.rot)
+                log("poste %s: la partida se guardó a media unión; devuelto a su sitio", name(a))
+            end
+        end
+    end
+end
+
 -- Al nacer la unión el juego suelta del suelo lo que tenga cerca: se vuelve a fijar.
 local function holdArch(x, t)
     if not ok(x.a) then return end
@@ -151,6 +178,7 @@ end
 function J.unite(pc, kind, p, pick)
     local net = K.networkOf(kind)
     if S.join or not p or not net then return end
+    if not channel.paired(p) then toast(pc, "El canal del portal está cambiando: espera un momento"); return end
     if paths.savedOf(p, kind) then toast(pc, "Este portal ya tiene una " .. kind.name); return end
     pick = pick or J.pairOf(kind, net, p, all(kind.post), K.connections(kind, net))
     if not pick then toast(pc, "Faltan " .. kind.posts .. " libres delante de cada portal"); return end
@@ -175,10 +203,20 @@ function J.unite(pc, kind, p, pick)
     local t0, dropped, done, built, had, profile = os.clock(), false, nil, nil, nil, nil
     local function finish()
         if ok(net) then net[kind.deform].Intensity = power end
-        S.join = nil
+        S.join, S.abort = nil, nil
     end
+    -- Si se separan los portales, se descarga el mod o algo falla a medias, el poste vuelve a su sitio.
+    S.abort = function()
+        finish()
+        if done or not ok(actor) then return end
+        place(actor, pos, rot)
+        if not dropped then far:HandleDropped(actor:K2_GetRootComponent(), pos, b.U) end
+        log("unión cortada a medias: poste devuelto")
+    end
+    local real = try("apuntar poste", channel.spotOf, actor)
     far:HandlePickedUp(true)
     place(actor, ghost, turn)
+    try("apuntar poste", remember, kind, real, rot, try("apuntar poste", channel.spotOf, actor))
 
     S.join = function()
         local t = os.clock() - t0
@@ -203,13 +241,13 @@ function J.unite(pc, kind, p, pick)
             done = t
             log("%s creada a los %.2f s, cerrada a los %.2f s", kind.name, built or -1, t)
             sp = c and not c.guide and sp
+            place(actor, pos, rot)
             if sp then
                 p.link.rails = p.link.rails or {}
                 table.insert(p.link.rails, record(kind, p, sp, base, pos, c, had, profile))
                 S.saveLinks()
                 S.nextScan = 0
             end
-            place(actor, pos, rot)
             bring(kind, net, ghost, a, b)
             toast(pc, sp and kind.done or "El juego no ha creado la unión")
         end

@@ -14,6 +14,8 @@ local guide = require("guide")
 local tethers = require("tethers")
 local cables = require("cables")
 local arms = require("arms")
+local repeaters = require("repeaters")
+local loose = require("loose")
 local panel = require("panel")
 local view = require("view")
 local scan = require("scan")
@@ -47,7 +49,7 @@ end
 
 local function tick()
     E.runLater()
-    if S.join then try("unir", S.join) end
+    if S.join and not try("unir", function() S.join(); return true end) and S.abort then try("cortar unión", S.abort) end
     local pc = player()
     if not pc or not ok(pc.Pawn) then return end
     if os.clock() >= S.nextScan then
@@ -60,12 +62,14 @@ local function tick()
         try("seguir", portal.follow, p)
     end
     wake(loc(pc.Pawn))
+    try("sueltos", loose.tick)
     try("cruce", crossing.tick, pc)
     try("caminos", paths.tick, pc)
     try("guía", guide.tick, pc)
     try("anclajes", tethers.tick, pc)
     try("cables", cables.tick, pc)
     try("brazos", arms.tick)
+    try("repetidores", repeaters.tick, pc)
     for _, p in ipairs(S.portals) do portal.solid(p, not p.open and not p.loose and not S.join) end
     try("vista", view.tick, pc, vec(pc.PlayerCameraManager:GetCameraLocation()))
 end

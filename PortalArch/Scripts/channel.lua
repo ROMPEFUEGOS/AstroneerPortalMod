@@ -30,15 +30,31 @@ function C.copyOf(spot)
     for i, c in ipairs(copies) do if L.near(c, spot, 100) then return i, c end end
 end
 
-function C.set(arch, n)
+-- «from»: dónde estaba, si se ha movido; la copia vieja se lo daría a otro arco puesto allí.
+function C.set(arch, n, from)
     local item = arch.ItemComponent
     item.StartingAmount = math.floor(item.StartingAmount) + n / 1000
     local spot = C.spotOf(arch)
     if not spot then return end
-    local i = C.copyOf(spot)
-    if i then table.remove(copies, i) end
+    for _, s in ipairs({ spot, from }) do
+        local i = C.copyOf(s)
+        if i then table.remove(copies, i) end
+    end
     if n > 0 then spot.channel = n; copies[#copies + 1] = spot end
     S.writeFile("channels.lua", "return " .. L.data(copies) .. "\n")
+end
+
+-- El sitio del mundo que corresponde a una posición guardada.
+function C.placeOf(spot)
+    for _, p in ipairs(E.all("AstroPlanet")) do
+        if p:GetFName():ToString() == spot.planet then return G.add(vec(p:GetCenter()), G.v(spot.x, spot.y, spot.z)) end
+    end
+end
+
+-- Entre girar el canal y rehacer las parejas pasa un momento: ahí no se debe unir nada.
+function C.paired(p)
+    local n = C.get(p.arch)
+    return n > 0 and n == C.get(p.other.arch)
 end
 
 -- Los demás arcos que usan ese canal.

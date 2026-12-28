@@ -103,6 +103,7 @@ local function carry(actor, from, to, ignore, push)
     end
     if try("simula", function() return root:IsSimulatingPhysics(none) end) then table.insert(bodies, 1, snapshot(root)) end
     local move, wv = actor.AstroMovementComponent, nil
+    if not ok(move) then move = actor:IsA(static("/Script/Astro.VtolItem")) and actor.MovementComponent or nil end
     if ok(move) then wv = vec(move.Velocity) else move = nil end
 
     local lift = #points > 0 and try("altura", liftFor, points, to, ignore) or 0
@@ -160,7 +161,14 @@ local function cross(pc, m, from, to)
         local top = topOf(pawn):GetAddress()
         for _, a in ipairs(group) do mine = mine or a:GetAddress() == top end
     end
-    if mine then X.turnPlayer(pc, from, to) end
+    if mine then
+        -- Lo que lleva en la mano va suelto por el aire, detrás del cursor: se quedaría al otro lado.
+        local item = ok(pawn) and pawn.HeldItem
+        if ok(item) and not ok(item:GetAttachParentActor()) and G.dist(loc(item), from.frame.O) < 3000 then
+            try("objeto en la mano", carry, item, from, to, ignore, push)
+        end
+        X.turnPlayer(pc, from, to)
+    end
     m.last, m.leaving = {}, to
     for _, o in ipairs(S.movers) do
         for _, a in ipairs(group) do if o.actor == a then o.last, o.leaving = {}, to end end
@@ -186,6 +194,7 @@ function X.tick(pc)
     local pawn = pc.Pawn
     if not S.me or S.me.actor ~= pawn then S.me = { actor = pawn, pawn = true, last = {} } end
     local movers = { table.unpack(S.movers) }
+    for _, m in ipairs(S.loose) do movers[#movers + 1] = m end
     if not ok(pawn:GetAttachParentActor()) then movers[#movers + 1] = S.me else S.me.last = {} end
 
     for _, m in ipairs(movers) do
@@ -208,7 +217,10 @@ function X.tick(pc)
                     m.last[p] = l
                 else
                     m.last[p] = nil
-                    if m.leaving == p then m.leaving = nil end
+                    -- El último de un convoy largo aparece muy por detrás: le queda pasar por la salida.
+                    if m.leaving == p then
+                        if l.X < 0 and l.X > -20000 and math.abs(l.Y) < 1500 then p.open = true else m.leaving = nil end
+                    end
                 end
             end
         end
