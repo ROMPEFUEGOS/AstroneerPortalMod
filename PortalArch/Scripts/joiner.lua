@@ -1,0 +1,224 @@
+-- Une dos postes a través de un portal. El juego solo une postes cercanos: se coge el del otro lado,
+-- se suelta donde se vería a través del portal, se espera a que nazca la unión y se devuelve.
+local K = require("kinds")
+local C = require("curves")
+local paths = require("paths")
+local portal = require("portal")
+local G = require("geom")
+local S = require("state")
+local E = require("engine")
+local ok, try, log, vec, loc, rotOf, all, place, toast, name = E.ok, E.try, E.log, E.vec, E.loc, E.rotOf, E.all, E.place, E.toast, E.name
+local J = {}
+
+-- En la mano o como silueta de colocación.
+J.HELD = { [1] = true, [4] = true }
+local SLOTTED = 2
+
+-- Ranuras libres delante de un portal. «alone»: el poste no tiene ninguna unión.
+local function openSlots(kind, p, posts, live)
+    local out = {}
+    for _, c in ipairs(posts) do
+        local o = ok(c) and c:GetOwner()
+        local state = ok(o) and o:GetMotionState()
+        local l = state and state ~= SLOTTED and G.toLocal(p.frame, loc(o))
+        if l and l.X > 0 and G.len(l) < 5500 then
+            local id, taken, alone = o:GetAddress(), {}, true
+            for _, k in ipairs(live) do
+                if not k.guide then
+                    local a, b = k.one:GetAddress() == id, k.two:GetAddress() == id
+                    if a then taken[k.from.SlotName:ToString()] = true end
+                    if b then taken[k.to.SlotName:ToString()] = true end
+                    if a ~= b then alone = false end
+                end
+            end
+            c[kind.slots]:ForEach(function(_, e)
+                local s = e:get()
+                if ok(s.Component) and not taken[s.SlotName:ToString()] then
+                    out[#out + 1] = { post = c, actor = o, id = id, alone = alone, held = J.HELD[state] or false,
+                        at = paths.slotAt({ Component = s.Component, SlotName = s.SlotName }) }
+                end
+            end)
+        end
+    end
+    return out
+end
+
+local function better(state, score, best)
+    if not best then return true end
+    if (state == "bad") ~= (best.state == "bad") then return best.state == "bad" end
+    return score < best.score
+end
+
+-- Mejor unión posible a través del portal, con la curva en el espacio de p. Al menos un poste
+-- tiene que estar sin uniones: al moverlo para unirlo perdería las que tuviera.
+function J.pairOf(kind, net, p, posts, live)
+    local f, g, lim, best = p.frame, p.other.frame, K.limits(kind, net), nil
+    local theirs = openSlots(kind, p.other, posts, live)
+    if #theirs == 0 then return end
+    for _, b in ipairs(theirs) do b.near = G.mapSlot(g, f, b.at) end
+    for _, a in ipairs(openSlots(kind, p, posts, live)) do
+        for _, b in ipairs(theirs) do
+            local state, score = G.fit(a.at, b.near, lim)
+            if state and a.id ~= b.id and (a.alone or b.alone) then
+                local w, twist = G.link(a.at, b.near)
+                local curve = G.mapRail(w, function(v) return G.toLocal(f, v) end, function(v) return G.toLocal(f, G.add(f.O, v)) end)
+                local front = G.cut(curve)
+                if front then
+                    local hole = front.t0 == 0 and front.e or front.s
+                    if not G.inWindow(hole, f.S, S.win) then state = "bad" end
+                    if better(state, score, best) then
+                        twist.up = G.toLocal(f, G.add(f.O, twist.up))
+                        best = { a = a, b = b, state = state, score = score, curve = curve, twist = twist, held = a.held or b.held, dist = G.dist(w.s, w.e) }
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- El tramo propio del poste y sus topes los dibuja la red, no el poste: al devolverlo se
+-- quedan flotando donde estuvo, así que se llevan con él.
+local function bring(kind, net, ghost, a, b)
+    local n, mine = 0, {}
+    for _, r in ipairs(S.paths) do
+        if ok(r.native) then mine[r.native:GetAddress()] = true end
+        for _, list in ipairs({ r.comps, r.aprons }) do
+            for _, c in ipairs(list) do if ok(c) then mine[c:GetAddress()] = true end end
+        end
+    end
+    for _, k in ipairs(K.list) do
+        local other = K.networkOf(k)
+        if other then other[k.locals]:ForEach(function(_, v) local sp = v:get().Spline; if ok(sp) then mine[sp:GetAddress()] = true end end) end
+    end
+    for _, c in ipairs(all("SplineMeshComponent")) do
+        if not mine[c:GetAddress()] then
+            try("tramo del poste", function()
+                local w = C.read(c)
+                if G.dist(w.s, ghost) < 900 and G.dist(w.e, ghost) < 900 then
+                    c:SetStartAndEnd(G.mapPoint(a, b, w.s), G.mapDir(a, b, w.st), G.mapPoint(a, b, w.e), G.mapDir(a, b, w.et), true)
+                    n = n + 1
+                end
+            end)
+        end
+    end
+    try("topes", function()
+        local done = {}
+        for _, m in pairs(kind.stoppers(net)) do
+            if ok(m) and not done[m:GetAddress()] then
+                done[m:GetAddress()] = true
+                for i = 0, m:GetInstanceCount() - 1 do
+                    local out = {}
+                    m:GetInstanceTransform(i, out, true)
+                    local t = out.OutInstanceTransform or out
+                    local at, q, k = vec(t.Translation), t.Rotation, vec(t.Scale3D)
+                    if G.dist(at, ghost) < 900 then
+                        m:UpdateInstanceTransform(i, { Translation = G.mapPoint(a, b, at), Rotation = G.mapQuat(a, b, q), Scale3D = k }, true, true, true)
+                        n = n + 1
+                    end
+                end
+            end
+        end
+    end)
+    log("%s: %d piezas del poste devueltas con él", kind.name, n)
+end
+
+-- Al nacer la unión el juego suelta del suelo lo que tenga cerca: se vuelve a fijar.
+local function holdArch(x, t)
+    if not ok(x.a) then return end
+    local root = x.a:K2_GetRootComponent()
+    local sim, off = root:IsSimulatingPhysics(FName("None")), G.dist(loc(x.a), x.pos)
+    if not sim and off <= 1 then return end
+    if not x.told then x.told = true; log("arco suelto a los %.2f s: física=%s desplazado=%.0f cm; fijado", t, tostring(sim), off) end
+    if sim then root:SetSimulatePhysics(false) end
+    place(x.a, x.pos, x.rot)
+    x.a:SetIsAttachedToTerrain(true)
+end
+
+-- Lo que hay que recordar de la unión para volver a dibujarla al cargar.
+local function record(kind, p, sp, base, pos, c, had, profile)
+    local a, b = p.frame, p.other.frame
+    local r0, r1 = sp:GetStartRoll(), sp:GetEndRoll()
+    return {
+        kind = kind.id, near = p.side, np = G.toLocal(a, loc(base)), fp = G.toLocal(b, pos), had = had, profile = profile,
+        oneNear = c.one:GetAddress() == base:GetAddress(),
+        curve = G.mapRail(C.read(sp), function(v) return G.toLocal(a, v) end, function(v) return G.toLocal(a, G.add(a.O, v)) end),
+        twist = type(r0) == "number" and type(r1) == "number"
+            and { up = G.toLocal(a, G.add(a.O, vec(sp:GetSplineUpDir()))), r0 = r0, r1 = r1 } or nil,
+    }
+end
+
+function J.unite(pc, kind, p, pick)
+    local net = K.networkOf(kind)
+    if S.join or not p or not net then return end
+    if paths.savedOf(p, kind) then toast(pc, "Este portal ya tiene una " .. kind.name); return end
+    pick = pick or J.pairOf(kind, net, p, all(kind.post), K.connections(kind, net))
+    if not pick then toast(pc, "Faltan " .. kind.posts .. " libres delante de cada portal"); return end
+    if pick.state == "bad" then toast(pc, "Los " .. kind.posts .. " están demasiado lejos, demasiado cerca o mal orientados"); return end
+    -- Coger un poste suelta sus uniones: se mueve el que no tenga ninguna.
+    local near, far = pick.a.post, pick.b.post
+    if not pick.b.alone then near, far, p = far, near, p.other end
+    local actor, base, a, b = far:GetOwner(), near:GetOwner(), p.frame, p.other.frame
+    local pos, rot = loc(actor), rotOf(actor)
+    local ghost, turn = G.mapPoint(b, a, pos), G.mapRot(b, a, rot)
+
+    local arches = {}
+    for _, x in ipairs({ p, p.other }) do
+        arches[#arches + 1] = { a = x.arch, pos = loc(x.arch), rot = rotOf(x.arch) }
+        portal.solid(x, false)
+    end
+    -- Crear una unión excava el terreno por donde pasa, también bajo el arco.
+    local dig = net[kind.deform]
+    local power = dig.Intensity
+    dig.Intensity = 0
+    log("unir %s: %s + %s, %.0f cm", kind.name, name(base), name(actor), G.dist(ghost, loc(base)))
+    local t0, dropped, done, built, had, profile = os.clock(), false, nil, nil, nil, nil
+    local function finish()
+        if ok(net) then net[kind.deform].Intensity = power end
+        S.join = nil
+    end
+    far:HandlePickedUp(true)
+    place(actor, ghost, turn)
+
+    S.join = function()
+        local t = os.clock() - t0
+        if not ok(net) or not ok(actor) or not ok(base) then finish(); return end
+        for _, x in ipairs(arches) do holdArch(x, t) end
+        local c = K.linked(kind, net, base, actor)
+        local sp = c and K.nativeOf(kind, net, c.id)
+        if sp then
+            if not had then
+                had = sp:GetCollisionEnabled()
+                profile = kind.floor and sp:GetCollisionProfileName():ToString() or nil
+            end
+            K.ghostly(kind, net, c.id)
+        end
+        if not dropped and t > 0.5 then
+            dropped = true
+            place(actor, ghost, turn)
+            far:HandleDropped(actor:K2_GetRootComponent(), ghost, a.U)
+        end
+        if c and not c.guide then built = built or t end
+        if not done and dropped and ((built and t > built + 0.6) or t > 7) then
+            done = t
+            log("%s creada a los %.2f s, cerrada a los %.2f s", kind.name, built or -1, t)
+            sp = c and not c.guide and sp
+            if sp then
+                p.link.rails = p.link.rails or {}
+                table.insert(p.link.rails, record(kind, p, sp, base, pos, c, had, profile))
+                S.saveLinks()
+                S.nextScan = 0
+            end
+            place(actor, pos, rot)
+            bring(kind, net, ghost, a, b)
+            toast(pc, sp and kind.done or "El juego no ha creado la unión")
+        end
+        -- Unos segundos más sujetando los arcos.
+        if done and t > done + 3 then
+            finish()
+            bring(kind, net, ghost, a, b)
+        end
+    end
+end
+
+return J

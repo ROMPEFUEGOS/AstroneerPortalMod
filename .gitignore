@@ -1,0 +1,10 @@
+# Copias de partidas y registros personales
+backups/
+*.log
+log-*.txt
+links.lua.bak
+
+# Generado desde la copia instalada del juego: contiene datos suyos y no se puede redistribuir
+dist/
+
+__pycache__/

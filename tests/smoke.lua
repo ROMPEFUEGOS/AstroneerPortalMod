@@ -1,0 +1,574 @@
+-- Arranca main.lua contra un motor simulado: enlazar, ver, cruzar, bloquear y separar.
+local ROOT = "PortalArch/"
+package.path = ROOT .. "Scripts/?.lua;" .. package.path
+local G = require("geom")
+local addr = 0
+local function obj(t)
+    addr = addr + 1
+    local id = addr
+    t = t or {}
+    t.IsValid = t.IsValid or function(s) return not s.dead end
+    t.GetAddress = function() return id end
+    t.GetFName = function() return { ToString = function() return t.name or "obj" end } end
+    t.GetFullName = function() return (t.kind or "Object") .. " " .. (t.name or "obj") end
+    return setmetatable(t, { __index = function(_, k)
+        if type(k) == "string" and k:match("^[A-Z]") and not k:match("^b[A-Z]") and k ~= "AstroMovementComponent" then return function() end end
+    end })
+end
+local calls, keys, tick = {}, {}, nil
+function FName(s) return s end
+local function actor(name, pos, rot)
+    local a = obj({ name = name, pos = pos, rot = rot or { Pitch = 0, Yaw = 0, Roll = 0 } })
+    a.K2_GetActorLocation = function() return a.pos end
+    a.K2_GetActorRotation = function() return a.rot end
+    a.K2_SetActorLocationAndRotation = function(_, p, r) a.pos, a.rot = p, r end
+    a.GetActorForwardVector = function() return (G.axes(a.rot)) end
+    a.GetActorRightVector = function() return (select(2, G.axes(a.rot))) end
+    a.GetActorUpVector = function() return (select(3, G.axes(a.rot))) end
+    a.GetActorScale3D = function() return G.v(1, 1, 1) end
+    a.GetAttachParentActor = function() return nil end
+    a.K2_DestroyActor = function() a.dead = true end
+    a.K2_GetRootComponent = function() return obj({ IsSimulatingPhysics = function() return false end }) end
+    a.IsA = function() return false end
+    a.parts = {}
+    a.AddComponentByClass = function() local c = obj({ GetNumMaterials = function() return 1 end,
+        CreateDynamicMaterialInstance = function() return obj({ SetVectorParameterValue = function(_, k, v) if k == "HologramColorFill" then calls.tint = v.R end end }) end,
+        K2_GetComponentLocation = function() return a.pos end, GetEndPosition = function() return G.v(0, 0, 0) end, IsVisible = function() return true end, SetActivated = function(_, on) calls.anchor = on end, IsAnchored = 1 })
+        c.SetCollisionEnabled = function(_, v) c.collision = v end
+        c.SetVisibility = function(_, v) c.shown = v end
+        c.SetStartAndEnd = function(_, s, st, e, et) c.s, c.st, c.e, c.et = s, st, e, et end
+        a.parts[#a.parts + 1] = c
+        return c end
+    local m = obj({ kind = "MaterialInstanceDynamic", K2_GetVectorParameterValue = function() return { R = 0, G = 0, B = 1, A = 1 } end })
+    a.StaticMeshComponent = obj({ GetMaterial = function() return m end,
+        SetCollisionEnabled = function(_, v) a.collision = v end })
+    a.ItemComponent = { StartingAmount = 1 }
+    a.ClickableComponent = obj({ Unmovable = false })
+    a.lock = { REP_LockdownEnabled = false }
+    a.lock.AuthoritySetLockdownEnabled = function(_, on) a.lock.REP_LockdownEnabled = on end
+    a.BreadboardPlatform = a.lock
+    a.TextRender = obj({ K2_SetText = function(_, t) a.text = t end })
+    a.widget = obj({ DensityValueText = obj(), DensityMetricText = obj() })
+    a.PrimaryScreen = obj({ GetUserWidgetObject = function() return a.widget end })
+    a.CaptureComponent2D = obj({ CustomProjectionMatrix = { XPlane = {}, YPlane = {}, ZPlane = {}, WPlane = {} },
+        CaptureScene = function() calls.capture = (calls.capture or 0) + 1; if onShot then onShot() end end })
+    return a
+end
+local A = actor("ArcoA", G.v(0, 0, 0))
+local B = actor("ArcoB", G.v(1e6, 0, 0), { Pitch = 0, Yaw = 90, Roll = 0 })
+for _, a in ipairs({ A, B }) do
+    a.bIsAttachedToTerrain = true
+    a.GetMotionState = function() return a.state or 3 end
+    a.root = obj({ IsSimulatingPhysics = function() return a.sim or false end, SetSimulatePhysics = function(_, on) a.sim = on end })
+    a.K2_GetRootComponent = function() return a.root end
+    a.SetIsAttachedToTerrain = function(_, on) a.bIsAttachedToTerrain = on end
+end
+-- El juego crea el panel de cada arco. El catálogo enseña además un arco en miniatura.
+local panels = {}
+local function withPanel(a)
+    local c = actor("Panel", a.pos)
+    c.GetParentActor = function() return a end
+    panels[#panels + 1] = c
+    return c
+end
+local panel = withPanel(A)
+withPanel(B)
+local sample = actor("Muestra", G.v(300, 0, 0))
+sample.GetMotionState = function() return 0 end -- tamaño real y sin panel, como se vio en el juego
+local pl = {}
+local function part(kids)
+    local c = obj({ bVisibleInSceneCaptureOnly = false, vis = false })
+    c.IsA = function() return true end
+    c.AttachChildren = { ForEach = function(_, f) for i, k in ipairs(kids or {}) do f(i, { get = function() return k end }) end end }
+    c.IsVisible = function() return c.vis end
+    c.SetVisibility = function(_, on) c.vis = on; for _, k in ipairs(kids or {}) do k.vis = on end end
+    c.SetVisibleInSceneCaptureOnly = function(_, on) c.bVisibleInSceneCaptureOnly = on end
+    return c
+end
+local function planet(i)
+    local chunk, sky, clouds = part(), part(), part()
+    sky.at = G.v(9, 9, 9)
+    sky.K2_GetComponentLocation = function() return sky.at end
+    sky.K2_SetWorldLocation = function(_, v) sky.at = v end
+    local cloud = obj({ bHidden = i ~= 1, K2_GetRootComponent = function() return clouds end })
+    cloud.SetActorHiddenInGame = function(_, h) cloud.bHidden = h end
+    local none = obj({ IsValid = function() return false end })
+    local volume = part({ chunk })
+    volume.m_foliageActor = none
+    volume:SetVisibility(i == 1)
+    return obj({ name = "Planeta" .. i, chunk = chunk, sky = sky, cloud = cloud, PlanetaryVoxelVolume = volume, FogMesh = sky,
+        LowRezClouds = cloud, AtmostphericFeatures = none, LowRezProxyClouds = none, IsLocallyVisible = i == 1,
+        GetProxy = function() return none end, GetCenter = function() return G.v(0, 0, -5e4) end })
+end
+for i, a in ipairs({ A, B }) do pl[a] = planet(i) end
+local ready = true
+local statics = obj({
+    GetPlanet = function(_, a) if a == pawn then return pawn.pos.X > 5e5 and pl[B] or pl[A] end return pl[a] end,
+    IsTerrainReadyAtLocation = function() return ready end,
+    CreateDynamicMaterialInstance = function() return obj() end,
+    CreateRenderTarget2D = function() return obj() end,
+    PresentToastNotification = function() calls.toast = (calls.toast or 0) + 1 end,
+})
+pawn = actor("Astro", G.v(500, 100, 50), { Pitch = 0, Yaw = 180, Roll = 0 })
+pawn.AstroMovementComponent = obj({ Velocity = G.v(-600, 0, 0) })
+pawn.GetLocalSolarBody = function() return pl[A] end
+pawn.AuthoritySetLocalSolarBody = function(_, p) calls.body = p end
+local spawned = {}
+extras = {}
+local hooks = {}
+rover = actor("Rover", G.v(9e5, 9e5, 0), { Pitch = 0, Yaw = 180, Roll = 0 })
+local function body(offset)
+    local c = obj({ pos = G.add(rover.pos, offset), rot = { Pitch = 0, Yaw = 180, Roll = 0 }, vel = G.v(-900, 0, 0) })
+    c.K2_GetComponentLocation = function() return c.pos end
+    c.K2_GetComponentRotation = function() return c.rot end
+    c.K2_SetWorldLocationAndRotation = function(_, p, r) c.pos, c.rot = p, r end
+    c.IsSimulatingPhysics = function() return true end
+    c.GetPhysicsLinearVelocity = function() return c.vel end
+    c.GetPhysicsAngularVelocityInDegrees = function() return G.v(0, 0, 0) end
+    c.SetPhysicsLinearVelocity = function(_, v) c.vel = v end
+    return c
+end
+local offs = { G.v(-300, 200, 0), G.v(300, -200, 0) }
+local wheels = { body(offs[1]), body(offs[2]) }
+rover.K2_GetRootComponent = function() return rover.rootBody end
+rover.rootBody = body(G.v(0, 0, 0))
+local chassis = obj({ WheelColliders = { ForEach = function(_, f) for i, w in ipairs(wheels) do f(i, { get = function() return w end }) end end } })
+rover.GetComponentByClass = function() return chassis end
+local world = obj({ SpawnActor = function(_, class, p, r)
+    local a = actor("spawn", p, r)
+    if class.path then a.path = class.path; extras[#extras + 1] = a else spawned[#spawned + 1] = a end
+    return a
+end })
+local pc = obj({ Pawn = pawn, IsLocalPlayerController = function() return true end, GetWorld = function() return world end,
+    PlayerCameraManager = obj({ GetCameraLocation = function() return G.add(pawn.pos, G.v(300, 0, 200)) end }),
+    GetControlRotation = function() return { Pitch = 0, Yaw = 180, Roll = 0 } end,
+    SetControlRotation = function(_, r) calls.control = r end })
+-- Red de raíles: une los postes al soltar uno a menos de 50 m del otro.
+local function list(t) return { ForEach = function(_, f) for i, v in ipairs(t) do f(i, { get = function() return v end }) end end } end
+local function splineMesh()
+    local c = obj({ hidden = false })
+    c.SetStartAndEnd = function(_, s, st, e, et) c.s, c.st, c.e, c.et = s, st, e, et end
+    c.GetStartPosition = function() return c.s end
+    c.GetEndPosition = function() return c.e end
+    c.GetStartTangent = function() return c.st end
+    c.GetEndTangent = function() return c.et end
+    c.GetSplineUpDir = function() return G.v(0, 0, 1) end
+    c.SetSplineUpDir = function(_, v) c.up = v end
+    c.SetStartRoll = function(_, v) c.r0 = v end
+    c.GetNumMaterials = function() return 1 end
+    c.GetCollisionEnabled = function() return 1 end
+    c.SetHiddenInGame = function(_, h) c.hidden = h end
+    return c
+end
+local posts = { actor("PosteA", G.v(1200, 0, 0)), actor("PosteB", G.v(1e6, 1300, 0)) }
+local conns, native, drawn = {}, splineMesh(), {}
+local function tone(r) return { FillColor = { R = r, G = 0, B = 0, A = 1 }, RimColor = { R = r, G = 0, B = 0, A = 1 } } end
+local net = obj({ RailDeformDefaultParams = { Intensity = 7 }, MinRailAttachDistance = 1000, MaxRailAttachDistance = 5000, RailAttachMaxAngleDegrees = 120,
+    PercentageOfMaxDistanceToShowGoodIndicator = 0.7, ConnectionIndicatorColors = tone(1), ConnectionIndicatorColorsOptimal = tone(2), ConnectionIndicatorColorsInvalid = tone(3) })
+net.ReplicatedRailConnections = { Items = list(conns) }
+net.RailConnectionLocalData = { ForEach = function(_, f)
+    for _, c in ipairs(conns) do f({ get = function() return c.ConnectionId end }, { get = function() return { Spline = native, CollisionMeshes = list({}) } end }) end
+end }
+local comps = {}
+stub = splineMesh()
+stub.s, stub.e, stub.st, stub.et = G.v(0, 0, 9e6), G.v(0, 0, 9e6), G.v(1, 0, 0), G.v(1, 0, 0)
+-- Ranura que mira al portal, con su cara de arriba según el suelo de cada planeta.
+local lean = G.v(0.6, 0, 0.8) -- «arriba» del poste B: en otro planeta apunta a otro sitio
+local function facing(Z, X)
+    local Y = G.v(Z.Y * X.Z - Z.Z * X.Y, Z.Z * X.X - Z.X * X.Z, Z.X * X.Y - Z.Y * X.X)
+    local w = math.sqrt(math.max(0, 1 + X.X + Y.Y + Z.Z)) / 2
+    if w > 1e-3 then return { W = w, X = (Y.Z - Z.Y) / (4 * w), Y = (Z.X - X.Z) / (4 * w), Z = (X.Y - Y.X) / (4 * w) } end
+    local x = math.sqrt(math.max(1e-12, 1 + X.X - Y.Y - Z.Z)) / 2
+    return { W = (Y.Z - Z.Y) / (4 * x), X = x, Y = (Y.X + X.Y) / (4 * x), Z = (Z.X + X.Z) / (4 * x) }
+end
+local turns = { facing(G.v(-1, 0, 0), G.v(0, 0, 1)), facing(G.v(0, -1, 0), lean) }
+local slotName = { ToString = function() return "RailSlotOne" end }
+for i, a in ipairs(posts) do
+    a.state = 2 -- en la mochila hasta que toque probar los raíles
+    a.GetMotionState = function() return a.state end
+    comps[i] = obj({ GetSlotTransform = function() return { Translation = a.pos, Rotation = turns[i] } end, GetOwner = function() return a end, HandlePickedUp = function() for k in pairs(conns) do conns[k] = nil end end })
+    comps[i].HandleDropped = function()
+        if G.dist(posts[1].pos, posts[2].pos) > 5000 then return end
+        local d = G.sub(posts[1].pos, posts[2].pos)
+        native:SetStartAndEnd(posts[2].pos, d, posts[1].pos, d)
+        conns[1] = { ConnectionId = 21, bIsIndicator = false, PostOneSlot = { Component = comps[2], SlotName = slotName }, PostTwoSlot = { Component = comps[1], SlotName = slotName },
+            PostOneSlotName = { ToString = tostring }, PostTwoSlotName = { ToString = tostring } }
+        A.pos, A.sim = G.v(400, 0, 0), true -- el juego suelta y empuja el arco
+        stub.s, stub.e = G.add(posts[2].pos, G.v(-300, 0, 0)), G.add(posts[2].pos, G.v(300, 0, 0))
+        stub.st, stub.et = G.v(600, 0, 0), G.v(600, 0, 0)
+    end
+end
+for _, c in ipairs(comps) do c.RailSlots = list({ { Component = c, SlotName = slotName } }) end
+local car = actor("Vagon", G.v(1200, 0, 0))
+car.ReplicatedMovementData = { CurrentRailConnectionID = -1, DistanceFromTargetPost = 0 }
+function FindAllOf(c)
+    if c == "RailNetwork" then return { net } elseif c == "SplineMeshComponent" then return { native, stub } elseif c == "RailPostComponent" then return comps elseif c == "RailCarBase" then return { car } end
+    if c == "VehicleBase" then return { rover } elseif c == "PlayController" then return { pc } elseif c == "PortalArch_C" then return { A, B, sample } elseif c == "GenericSelectorControlPanel_C" then return panels end
+end
+local classes = {}
+function StaticFindObject(path)
+    if path:match("TextRenderActor$") then
+        classes[path] = classes[path] or obj({ path = path })
+        return classes[path]
+    end
+    return statics
+end
+function LoadAsset() end
+function RegisterHook(path, f) hooks[path:match(":(.*)")] = f end
+function FName(s) return s end
+function FText(s) return s end
+function ExecuteInGameThread(f) f() end
+function RegisterKeyBind(k, f) keys[k] = f end
+function LoopInGameThreadAfterFrames(_, f) tick = f end
+Key = setmetatable({}, { __index = function(_, k) return k end })
+local lines, realprint, realopen = {}, print, io.open
+print = function(s) lines[#lines + 1] = s end
+local disk = {}
+io.open = function(path, mode)
+    if not path:match("PortalArch.log$") and not path:match("links.lua$") and not path:match("channels.lua$") then return realopen(path, mode) end
+    if mode == "r" then if not disk[path] then return nil end; return { read = function() return disk[path] end, close = function() end } end
+    return { write = function(_, ...) if path:match("%.lua$") then disk[path] = table.concat({ ... }) end end, close = function() end }
+end
+local clock = 0
+os.clock = function() return clock end
+local function step(k) for _ = 1, k or 1 do clock = clock + 0.016; tick() end end
+local function check(c, what) if not c then realprint(table.concat(lines)); error(what, 2) end end
+
+dofile(ROOT .. "Scripts/main.lua")
+clock = 5; step(); clock = clock + 2; step()
+check(#spawned == 0, "sin canal no crea portales")
+check(#extras == 2, "un rótulo por arco y ninguno en la muestra del catálogo, hay " .. #extras)
+check(panel.DisplayWidgetClass, "configura el panel")
+clock = clock + 2; step(); clock = clock + 2; step()
+check(A.lock.REP_LockdownEnabled and B.lock.REP_LockdownEnabled, "se fijan solos al quedar apoyados")
+hooks.PressBigButton({ get = function() return panel end })
+clock = clock + 5; step(); clock = clock + 5; step()
+check(not A.lock.REP_LockdownEnabled, "el botón grande lo suelta y no se vuelve a fijar solo")
+A.state = 1; clock = clock + 3; step(); A.state = 3
+clock = clock + 3; step(); clock = clock + 3; step()
+check(A.lock.REP_LockdownEnabled, "se fija al colocarlo de nuevo")
+local sign
+for _, a in ipairs(extras) do
+    if G.dist(a.pos, A.pos) < 2000 then sign = a end
+end
+check(sign.text == "--", "rótulo sin canal")
+hooks.OnNavigateRightBP({ get = function() return panel end })
+check(sign.text == "01" and math.abs(A.ItemComponent.StartingAmount - 1.001) < 1e-9, "la flecha del panel cambia el canal y lo guarda")
+hooks.OnNavigateLeftBP({ get = function() return panel end })
+hooks.OnNavigateLeftBP({ get = function() return panel end })
+check(sign.text == "99", "da la vuelta")
+hooks.OnNavigateRightBP({ get = function() return panel end })
+pawn.pos = G.v(500, 100, 50); keys.F7()
+pawn.pos = G.v(1e6, 500, 50); keys.F7()
+clock = clock + 1; pawn.pos = G.v(500, 100, 50); step(2)
+check(panel.widget.ItemName == "CANAL 01", "la pantalla muestra el canal")
+check(not panel.dead, "el panel sigue abierto al enlazar")
+check(#spawned == 6, "dos portales con tres piezas cada uno, hay " .. #spawned)
+check((calls.capture or 0) > 0, "dibuja la vista")
+check(A.ClickableComponent.Unmovable, "fijado no se puede arrancar")
+local far = pl[B]
+check(far.chunk.vis and far.chunk.bVisibleInSceneCaptureOnly, "enseña el terreno del otro planeta solo a la cámara")
+check(not far.cloud.bHidden, "y sus nubes")
+check(not pl[A].chunk.bVisibleInSceneCaptureOnly, "sin tocar el planeta del jugador")
+onShot = function() calls.sky = far.sky.at.Z end
+step(); onShot = nil
+check(calls.sky == -5e4 and far.sky.at.Z == 9, "el cielo se mueve solo para la foto")
+check(calls.anchor == true, "fija el terreno del destino")
+check(spawned[1].collision == 0, "abierto para quien viene de frente")
+
+ready = false; step()
+check(spawned[1].collision == 3, "cerrado si no hay suelo al otro lado")
+pawn.pos = G.v(-20, 100, 50); step()
+check(pawn.pos.X == -20, "no teletransporta sin suelo")
+ready = true
+pawn.pos = G.v(-800, 100, 50); step()
+check(spawned[1].collision == 3, "la espalda es sólida")
+pawn.pos = G.v(300, 100, 50); step()
+check(pawn.pos.X == 300, "desde detrás no teletransporta")
+
+pawn.pos = G.v(-10, 100, 50); step()
+check(math.abs(pawn.pos.X - 1e6 - 100) < 1e-3 and math.abs(pawn.pos.Y - 10) < 1e-3, "aparece delante de B")
+check(math.abs(pawn.AstroMovementComponent.Velocity.Y - 600) < 1e-3, "conserva la velocidad hacia fuera")
+check(calls.body == pl[B], "cambia de planeta")
+check(far.chunk.vis and not far.chunk.bVisibleInSceneCaptureOnly, "al cruzar, el suelo nuevo se ve al momento")
+pl[A].IsLocallyVisible, pl[B].IsLocallyVisible = false, true
+pl[A].PlanetaryVoxelVolume:SetVisibility(false) -- el juego oculta el planeta que se deja
+step(3)
+check(pawn.pos.X > 9e5, "no rebota")
+local function drive(x)
+    rover.pos = G.v(x, 100, 50); rover.rootBody.pos = rover.pos
+    for i, w in ipairs(wheels) do w.pos = G.add(rover.pos, offs[i]) end
+end
+pawn.pos = G.v(500, 500, 50); clock = clock + 3; drive(600); step(2); drive(-10); step()
+check(math.abs(rover.pos.X - 1e6 - 100) < 1e-3 and math.abs(rover.pos.Y - 10) < 1e-3, "el rover sale por B")
+for _, w in ipairs(wheels) do
+    check(math.abs(G.dist(w.pos, rover.pos) - math.sqrt(300 ^ 2 + 200 ^ 2)) < 1e-3, "las ruedas viajan con el chasis")
+    check(math.abs(w.vel.Y - 900) < 1e-3, "las ruedas conservan la velocidad")
+end
+drive(9e5); clock = clock + 5; step()
+posts[1].state, posts[2].state = 1, 3; clock = clock + 1.1; step()
+local g1, g2 = spawned[#spawned - 1], spawned[#spawned]
+check(not g1.dead and not g2.dead and G.dist(g2.pos, G.v(1e6, 0, 0)) < 200, "con un poste en la mano enseña la vía a los dos lados")
+check(calls.tint == 1, "color de válida")
+posts[1].pos = G.v(3300, 0, 0); step(); check(calls.tint == 2, "color de larga")
+posts[1].pos = G.v(4200, 0, 0); step(); check(calls.tint == 3, "color de demasiado lejos")
+posts[1].pos = G.v(1200, 0, 0); step(); check(calls.tint == 1 and not g1.dead, "vuelve a valer sin rehacerla")
+local before = #spawned
+posts[1].state = 3 -- al soltarlo se une solo
+for _ = 1, 150 do step() end
+check(#conns == 1 and g1.dead == true and #spawned == before + 2, "unida en unos 2 s y sin guía")
+local upB = native.up
+check(math.abs(upB.Z) > 0.5, "la vía tiene un arriba")
+for _ = 1, 500 do step() end
+check(G.dist(A.pos, G.v(0, 0, 0)) < 1, "el arco no se queda desplazado")
+check(G.dist(posts[2].pos, G.v(1e6, 1300, 0)) < 1, "el poste vuelve a su sitio")
+check(not A.sim, "el arco queda fijo")
+check(math.abs(stub.s.X - 1e6) < 1 and math.abs(stub.s.Y - 1300) < 301, "el tramo del poste vuelve con él")
+check(net.RailDeformDefaultParams.Intensity == 7, "restaura la excavación")
+check(#spawned == before + 2 and native.hidden, "dos trozos dibujados y malla nativa oculta")
+check(G.dist(spawned[before + 1].pos, G.v(0, 0, 0)) < 1, "un trozo empieza en el plano de A")
+check(G.dist(spawned[before + 2].pos, G.v(1e6, 1300, 0)) < 1, "el otro empieza en el poste de B")
+car.ReplicatedMovementData.CurrentRailConnectionID = 21
+car.pos = G.v(200, 0, 0); step()
+check(car.pos.X == 200, "el vagón sigue en A antes del plano")
+car.pos = G.v(-20, 0, 0); step()
+check(math.abs(car.pos.X - 1e6) < 1e-3 and math.abs(car.pos.Y - 20) < 1e-3, "el vagón pasa a B")
+check(G.dist(native.s, posts[2].pos) < 1, "la curva pasa al espacio de B")
+check(G.dist(native.up, upB) > 0.05 and G.dot(native.up, lean) > 0.9, "y su arriba también: el vagón no sale tumbado")
+car.pos = G.v(1e6, -20, 0); clock = clock + 1; step()
+check(math.abs(car.pos.X - 20) < 1e-3, "y vuelve a A")
+A.sim, A.bIsAttachedToTerrain = true, false; step()
+check(spawned[1].collision == 0, "con el arco suelto el panel no lo empuja")
+A.sim, A.bIsAttachedToTerrain = false, true; step()
+local had = A.ItemComponent.StartingAmount
+hooks.OnNavigateRightBP({ get = function() return panel end })
+check(A.ItemComponent.StartingAmount == had, "con una vía puesta no cambia de canal")
+hooks.PressBigButton({ get = function() return panel end })
+check(A.lock.REP_LockdownEnabled, "con una vía puesta no se suelta")
+conns[1] = nil; clock = clock + 3; step()
+check(spawned[before + 1].dead and not native.hidden, "al quitar la vía se limpia")
+
+-- Andamio: igual que la vía, pero se pisa.
+for _, a in ipairs(posts) do a.state = 2 end
+local deck = splineMesh()
+deck.collision = 3
+deck.SetCollisionEnabled = function(_, v) deck.collision = v end
+deck.GetCollisionEnabled = function() return deck.collision end
+deck.GetCollisionProfileName = function() return { ToString = function() return "Pasarela" end } end
+deck.GetStartRoll, deck.GetEndRoll = function() return 0 end, function() return 0 end
+local walks, decks = { actor("AndamioA", G.v(1500, 0, 0)), actor("AndamioB", G.v(1e6, 1500, 0)) }, {}
+local walkNet = obj({ SplineConnections = list(decks), SplineDeformDefaultParams = { Intensity = 5 }, MinSplineAttachDistance = 500, MaxSplineAttachDistance = 5000,
+    SplineAttachMaxAngleDegrees = 120, PercentageOfMaxDistanceToShowGoodIndicator = 0.75, InstancedStopperMap = { ForEach = function() end },
+    ConnectionIndicatorColors = tone(1), ConnectionIndicatorColorsOptimal = tone(2), ConnectionIndicatorColorsInvalid = tone(3) })
+walkNet.SplineConnectionLocalData = { ForEach = function(_, f)
+    for _, c in ipairs(decks) do f({ get = function() return c.ConnectionId end }, { get = function() return { Spline = deck } end }) end
+end }
+local feet = {}
+for i, a in ipairs(walks) do
+    a.state = 3
+    a.GetMotionState = function() return a.state end
+    feet[i] = obj({ GetSlotTransform = function() return { Translation = a.pos, Rotation = turns[i] } end, GetOwner = function() return a end })
+    feet[i].HandleDropped = function()
+        if G.dist(walks[1].pos, walks[2].pos) > 5000 then return end
+        local d = G.sub(walks[2].pos, walks[1].pos)
+        deck:SetStartAndEnd(walks[1].pos, d, walks[2].pos, d)
+        decks[1] = { ConnectionId = 21, bIsIndicator = false, SlotOne = { Component = feet[1], SlotName = slotName }, SlotTwo = { Component = feet[2], SlotName = slotName } }
+    end
+    feet[i].SplineSlots = list({ { Component = feet[i], SlotName = slotName } })
+end
+local base = FindAllOf
+FindAllOf = function(c)
+    if c == "SplineNetwork" then return { walkNet } elseif c == "SplinePost" then return feet end
+    return base(c)
+end
+before = #spawned
+for _ = 1, 450 do step() end
+check(#decks == 1 and #spawned == before + 6, "el andamio se une: guía, dos trozos y dos suelos, hay " .. #spawned - before)
+local made = {}
+for i = before + 3, before + 6 do made[#made + 1] = spawned[i].parts[1] end
+check(made[1].collision == 3 and made[2].collision == 3, "los trozos se pueden pisar")
+check(deck.hidden and deck.collision == 0, "la pasarela del juego no se ve ni estorba")
+check(made[3].shown == false and made[4].shown == false, "el suelo de apoyo es invisible")
+check(G.toLocal({ O = G.v(0, 0, 0), F = G.v(1, 0, 0), R = G.v(0, 1, 0), U = G.v(0, 0, 1) }, G.add(spawned[before + 5].pos, made[3].e)).X < -500, "y sigue por detrás del plano")
+check(walkNet.SplineDeformDefaultParams.Intensity == 5, "restaura la excavación del andamio")
+pawn.pos = G.v(3000, 3000, 50); step(2)
+check(made[3].collision == 0, "nadie cruzando: detrás del portal no hay suelo invisible")
+pawn.pos = G.v(500, 100, 50); step(2)
+check(made[3].collision == 3, "al acercarse alguien, sí")
+hooks.OnNavigateRightBP({ get = function() return panel end })
+check(A.ItemComponent.StartingAmount == had, "con un andamio no cambia de canal")
+decks[1] = nil; clock = clock + 3; step()
+check(spawned[before + 3].dead and spawned[before + 5].dead, "al quitar el andamio se limpia todo")
+for _, a in ipairs(walks) do a.state = 2 end
+
+-- Anclajes: el juego solo los une de cerca y corta el cable al alejarlos.
+local pins, comps2, edges, cable = { actor("AnclajeA", G.v(1000, 0, 100)), actor("AnclajeB", G.v(1e6, 800, 100)) }, {}, {}, obj({ vis = true })
+cable.IsVisible = function() return cable.vis end
+cable.SetVisibility = function(_, v) cable.vis = v end
+cable.GetMaterial = function() return obj() end
+local tg = obj({ BreakDistance = 2550, SegmentLength = 200, SegmentScale = 1 })
+local joined = {}
+for i, a in ipairs(pins) do
+    a.GetMotionState = function() return a.state or 3 end
+    local slot = obj({ GetSlotTransform = function() return { Translation = a.pos } end })
+    comps2[i] = obj({ Placed = true, Placing = false, GetOwner = function() return a end,
+        AttachComponent = obj({ TetherAttachDistance = 2500, Slot = { Component = slot, SlotName = "x" }, ConnectedTetherPosts = { ForEach = function(_, f)
+            if joined[1] then f(1, { get = function() return comps2[3 - i].AttachComponent end }) end
+        end } }) })
+    comps2[i].AttachTethers = function()
+        if G.dist(pins[1].pos, pins[2].pos) < 2500 then
+            joined[1] = true
+            edges[1] = { Edge = { A = comps2[1].AttachComponent, B = comps2[2].AttachComponent }, View = { MeshComponent = cable } }
+        end
+    end
+    local move = a.K2_SetActorLocationAndRotation
+    a.K2_SetActorLocationAndRotation = function(...)
+        move(...)
+        if G.dist(pins[1].pos, pins[2].pos) > tg.BreakDistance then joined[1], edges[1] = nil, nil end
+    end
+end
+local before2 = FindAllOf
+FindAllOf = function(c)
+    if c == "TetherPostComponent" then return comps2 elseif c == "TetherManager" then return { obj({ repState = { StableEdgeArray = list(edges) } }) } end
+    return before2(c)
+end
+local find2 = StaticFindObject
+StaticFindObject = function(p) if p:match("TetherGlobals") then return tg end return find2(p) end
+before = #spawned
+pins[1].state = 1; clock = clock + 1; step(20)
+check(not joined[1] and #spawned == before + 2, "con el anclaje en la mano enseña el cable")
+pins[1].state = 3; clock = clock + 1
+for _ = 1, 60 do step() end
+check(joined[1], "al colocarlo se une a través del portal y no se corta al devolverlo")
+check(G.dist(pins[2].pos, G.v(1e6, 800, 100)) < 1e-3 and tg.BreakDistance == 2550, "el anclaje y el límite del juego quedan como estaban")
+check(spawned[before + 1].dead and #spawned == before + 4, "la guía se cambia por el cable")
+check(not cable.vis, "el cable recto del juego no se ve")
+local parts1, parts2 = spawned[before + 3].parts, spawned[before + 4].parts
+check(#parts1 == 5 and #parts2 == 4, "trozos de tamaño normal, hay " .. #parts1 .. " y " .. #parts2)
+hooks.OnNavigateRightBP({ get = function() return panel end })
+check(A.ItemComponent.StartingAmount == had, "con un cable no cambia de canal")
+joined[1], edges[1], comps2[1].Placed, pins[1].state = nil, nil, false, 2
+clock = clock + 2; step(2)
+check(spawned[before + 3].dead and cable.vis, "al quitar el anclaje se retira el cable")
+-- Cables: con el enchufe en la mano y apuntando por el portal se enseña y al soltar se conecta.
+local function slotName2(s) return { ToString = function() return s end } end
+local class = obj({ name = "PowerCable" })
+local cdo = { BreakDistance = 1300 }
+class.GetCDO = function() return cdo end
+local wires, sockets, brains, plugged = {}, {}, {}, 0
+local function socket(a, slot)
+    local c = obj({ GetOwner = function() return a end, GetSlotTransform = function() return { Translation = a.pos } end })
+    c.Slots = list({ { Name = slotName2(slot), ConnectionClass = class } })
+    sockets[#sockets + 1] = c
+    return c
+end
+local ends = { actor("PlataformaA", G.v(600, 0, 100)), actor("PlataformaB", G.v(1e6, 500, 100)) }
+local plugA, plugB = socket(ends[1], "Salida"), socket(ends[2], "Entrada")
+local function wireMesh()
+    local c = obj({ vis = true, StaticMesh = obj(), GetForwardAxis = function() return 0 end, GetStartScale = function() return { X = 1, Y = 1 } end, GetMaterial = function() return obj() end })
+    c.IsVisible = function() return c.vis end
+    c.SetVisibility = function(_, v) c.vis = v end
+    return c
+end
+local function conn(from, to, t)
+    local c = obj({ IsIndicator = false, UsePhysicsConstraint = false, CanConnectSlots = true, Built = to ~= nil, BreakDistance = 1300, ComponentBreakDistance = 0,
+        SourceSlot = { Component = from, SlotName = slotName2("Salida") }, TargetSlot = { Component = to or false, SlotName = slotName2("Entrada") }, ConnectedComponent = false,
+        m_replicationData = { Destroying = false, bIsRetracting = false }, DestroyTimer = { Handle = 0 }, SegmentScale = 0.25, SplineMeshComponent = wireMesh(), SegmentComponent = false })
+    c.TargetPoint = obj({ K2_GetComponentLocation = function() return c.tip end })
+    c.GetClass = function() return class end
+    c.IsA = function() return c.wire or false end
+    c.CanConnect = function(_, r) return c.BreakDistance > 1e6 and r.Component == plugB end
+    c.BreakImmediately = function() c.dead = true end
+    for k, v in pairs(t or {}) do c[k] = v end
+    wires[#wires + 1] = c
+    return c
+end
+statics.MakeConnection = function(_, a, b, k)
+    check(cdo.BreakDistance > 1e6 and k == class, "se crea sin límite de distancia")
+    plugged = plugged + 1
+    return conn(a.Component, b.Component)
+end
+local before3 = FindAllOf
+FindAllOf = function(c)
+    if c == "SlotConnection" then return wires elseif c == "SlotsComponent" then return sockets elseif c == "ActuatorComponent" then return brains end
+    return before3(c)
+end
+pawn.pos = G.v(600, 0, 50)
+local function aim(c, at) local eye = G.add(pawn.pos, G.v(300, 0, 200)); c.tip = G.add(eye, G.mul(G.sub(at, eye), 0.3)) end
+local seen = G.v(-500, 0, 100) -- la toma de B tal como se ve por el portal
+before = #spawned
+local hitch = conn(plugA, nil, { UsePhysicsConstraint = true }); aim(hitch, seen)
+clock = clock + 3; step(30)
+check(#spawned == before, "el enganche de un vehículo no se ofrece")
+hitch.dead = true
+local hand = conn(plugA); aim(hand, G.v(600, 3000, 100))
+clock = clock + 3; step(30)
+check(#spawned == before, "sin apuntar a la toma no hay guía")
+aim(hand, seen); step(3)
+check(#spawned == before + 2 and hand.BreakDistance == 1300, "apuntando enseña el cable y no toca el límite del que está en la mano")
+hand.m_replicationData.bIsRetracting = true; step(30)
+check(plugged == 1 and hand.dead and cdo.BreakDistance == 1300, "al soltarlo se conecta y el límite general queda como estaba")
+clock = clock + 1.1; step(2)
+local put = wires[#wires]
+check(put.BreakDistance > 1e6 and spawned[before + 1].dead and not put.SplineMeshComponent.vis, "no se corta, sin guía y sin la malla recta del juego")
+check(#spawned == before + 4, "dos trozos de cable, hay " .. #spawned - before)
+local function stored() for _, t in pairs(disk) do if t:match("cables=") then return true end end return false end
+check(stored(), "el cable queda guardado")
+hooks.OnNavigateRightBP({ get = function() return panel end })
+check(A.ItemComponent.StartingAmount == had, "con un cable eléctrico no cambia de canal")
+require("cables").drop() -- como al cargar la partida: el juego ya lo ha cortado
+check(put.SplineMeshComponent.vis, "al soltar el portal devuelve la malla del juego")
+put.dead = true; clock = clock + 1.1; step(2)
+check(plugged == 2 and stored(), "al cargar lo vuelve a conectar")
+wires[#wires].dead = true; clock = clock + 1.1; step(2); clock = clock + 1.1; step(2)
+check(plugged == 2 and not stored(), "si lo desconecta el jugador no vuelve")
+for _, a in ipairs({ table.unpack(spawned, before + 1) }) do check(a.dead, "no quedan trozos de cable") end
+
+-- Automatización: el cable de la mano es el que se termina, justo al soltarlo.
+local auto = conn(plugA, nil, { wire = true, BreakDistance = 3000, ComponentBreakDistance = 3000 })
+auto.MakeComponentConnection = function(_, c) auto.made = c; auto.dead = true end
+local links = {}
+local function brain(a, t)
+    brains[#brains + 1] = obj({ GetOwner = function() return a end, Connections = { Connectors = list(t) }, CableMeshes = wireMesh() })
+    return brains[#brains]
+end
+local source = brain(ends[1], links)
+brain(ends[2], {})
+aim(auto, seen); clock = clock + 3; step(3)
+hooks.ServerReleaseCable({ get = function() return auto end })
+check(auto.made == ends[2].StaticMeshComponent, "conecta el botón con el objeto del otro lado")
+ends[2].StaticMeshComponent.GetOwner = function() return ends[2] end
+links[1] = { bInUse = true, TargetComponent = ends[2].StaticMeshComponent }
+before = #spawned
+clock = clock + 1.1; step(2)
+check(#spawned == before + 2 and not source.CableMeshes.vis, "dibuja el cable de automatización")
+hooks.OnNavigateRightBP({ get = function() return panel end })
+check(A.ItemComponent.StartingAmount == had, "con un cable de automatización no cambia de canal")
+links[1] = nil; clock = clock + 1.1; step(2)
+check(spawned[before + 1].dead and source.CableMeshes.vis, "al quitarlo se limpia")
+sockets, brains, wires = {}, {}, {}
+
+-- Un rover a medio cruzar.
+drive(200); clock = clock + 3; step(2)
+hooks.OnNavigateRightBP({ get = function() return panel end })
+check(A.ItemComponent.StartingAmount == had, "con un rover en medio no cambia de canal")
+drive(9e5); clock = clock + 3; step(2)
+
+pawn.pos = G.v(1e6, 500, 50); keys.F8(); clock = clock + 3; step()
+for _, a in ipairs(spawned) do check(a.dead, "separar limpia todo") end
+for _, a in ipairs(extras) do check(not a.dead, "rótulos y paneles se quedan") end
+-- Un tercer portal no puede entrar en un canal completo.
+A.ItemComponent.StartingAmount, B.ItemComponent.StartingAmount = 1.004, 1.004
+local C = actor("ArcoC", G.v(0, 5e5, 0)); pl[C] = pl[A]; C.GetMotionState = function() return 3 end; withPanel(C)
+C.ItemComponent.StartingAmount = 1.003
+local find = FindAllOf
+FindAllOf = function(c) if c == "PortalArch_C" then return { A, B, C } end return find(c) end
+clock = clock + 3; step(); pawn.pos = G.v(500, 5e5, 50); keys.F7()
+check(math.abs(C.ItemComponent.StartingAmount - 1.005) < 1e-9, "salta el canal ocupado")
+B.dead = true; FindAllOf = function(c) if c == "PortalArch_C" then return { A, C } end return find(c) end
+clock = clock + 3; step(2)
+local alive = 0
+for _, a in ipairs(extras) do if not a.dead then alive = alive + 1 end end
+check(alive == 2, "al desaparecer un arco se va su rótulo")
+for _, l in ipairs(lines) do check(not l:find("ERROR"), "errores en el registro: " .. l) end
+realprint("smoke OK")
