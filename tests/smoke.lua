@@ -359,6 +359,19 @@ do
     d.CurrentRailConnectionID = -1; step(3); d.CurrentRailConnectionID = 21
     car.pos = G.v(1200, 0, 0); step()
     check(car.pos.X == 1200, "si se quita y se pone en otro sitio, se queda donde se ponga")
+    d.CurrentRailConnectionID = -1; step(3); d.CurrentRailConnectionID = 21
+    car.pos = G.v(1e6, 1000, 0); step(60)
+    d.DesiredPath = { 1, 2 }; step(60); d.DesiredPath = {}
+    car.pos = G.v(1200, 0, 0); step()
+    check(car.pos.X == 1200, "si lo han llamado desde el otro poste, se queda en él")
+    step(120)
+    car.pos = G.v(1e6, 1000, 0); step()
+    check(car.pos.X == 1200, "pasada la llamada, la protección sigue")
+    local hand = pawn.HeldItem
+    pawn.HeldItem = car
+    car.pos = G.v(700, 0, 0); step(3)
+    check(car.pos.X == 700, "en la mano lo mueve el jugador")
+    pawn.HeldItem = hand
     d.TargetSlot, d.CurrentRailConnectionID = nil, -1; step(3); d.CurrentRailConnectionID = 21
 end
 -- Un tren a medias: el vagón enganchado cuelga del primero y el juego los coloca juntos en cada frame.

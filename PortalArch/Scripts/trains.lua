@@ -12,6 +12,7 @@ local T = { frame = 0 }
 local STEPS = 24
 local JUMP = 300     -- cm de golpe que un vagón parado no puede recorrer
 local STILL = 0.5    -- segundos quieto para darlo por parado
+local CALLED = 1     -- segundos tras una llamada en los que puede cambiar de sitio
 local FAR = 1500     -- más lejos que esto de la curva, el vagón no está donde se cree
 
 local function depth(a)
@@ -69,11 +70,13 @@ local function info(c)
     local d = c.ReplicatedMovementData
     local post = d.TargetSlot and d.TargetSlot.Component
     return { conn = d.CurrentRailConnectionID, dist = d.DistanceFromTargetPost, state = d.movementState, target = d.TargetSlot and { Component = post, SlotName = d.TargetSlot.SlotName },
-        post = ok(post) and post:GetAddress() or 0, name = ok(post) and name(post:GetOwner()) or "-", turned = d.bInvertRotation }
+        post = ok(post) and post:GetAddress() or 0, name = ok(post) and name(post:GetOwner()) or "-", turned = d.bInvertRotation,
+        called = d.DesiredPath and #d.DesiredPath > 0 }
 end
 
 -- A veces el juego lleva de golpe un vagón parado a la otra punta de la vía (al sacar algo de él, por
--- ejemplo). Parado no puede moverse así: vuelve a donde estaba.
+-- ejemplo). Parado no puede moverse así: vuelve a donde estaba. Si lo han llamado desde un poste es normal: sin
+-- energía para venir rodando, el juego lo pone allí a los pocos segundos.
 local function steady(r, c)
     local key, now, pos = c:GetAddress(), os.clock(), loc(c)
     local t = track(r)
@@ -81,7 +84,7 @@ local function steady(r, c)
     local u = G.toLocal(r.near.frame, space == r.near and pos or G.mapPoint(space.frame, r.near.frame, pos))
     r.rest = r.rest or {}
     local was, i = r.rest[key], info(c)
-    if was and G.dist(u, was.u) > JUMP and now - was.since > STILL and was.seen > 10 and was.tries < 5 and T.frame - was.frame < 3 then
+    if was and G.dist(u, was.u) > JUMP and not i.called and now - (was.called or -9) > CALLED and now - was.since > STILL and was.seen > 10 and was.tries < 5 and T.frame - was.frame < 3 then
         was.tries = was.tries + 1
         log("vagón %s: salto de %.0f cm estando parado; vuelve a su sitio. Antes dist=%.0f estado=%s poste=%s; ahora dist=%.0f estado=%s poste=%s",
             name(c), G.dist(u, was.u), was.i.dist, tostring(was.i.state), was.i.name, i.dist, tostring(i.state), i.name)
@@ -99,6 +102,7 @@ local function steady(r, c)
     if not was or G.dist(u, was.u) > 2 then
         r.rest[key] = { u = u, pos = pos, rot = rotOf(c), since = now, seen = 0, i = i, tries = 0 }
     end
+    if i.called then r.rest[key].called = now end
     r.rest[key].frame, r.rest[key].seen = T.frame, r.rest[key].seen + 1 -- un tirón largo de un solo fotograma no es estar parado
 end
 
@@ -107,10 +111,13 @@ end
 function T.arrange(pc, r, cars, on)
     local moved, spots = {}, {}
     r.sides = r.sides or {}
+    local held = pc.Pawn.HeldItem
     for _, c in ipairs(on) do
-        try("vagón parado", steady, r, c)
         local key = c:GetAddress()
-        local space, side = where(r, loc(c), r.sides[key])
+        local free = not (ok(held) and same(held, c)) -- en la mano lo mueve el jugador
+        if free then try("vagón parado", steady, r, c) elseif r.rest then r.rest[key] = nil end
+        local space, side
+        if free then space, side = where(r, loc(c), r.sides[key]) end
         if space then
             if side ~= space then moved[key] = { space, side } end
             local before = r.sides[key]
