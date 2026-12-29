@@ -123,10 +123,15 @@ end
 local function aimed(x, eye, ray, p)
     local best
     local s = at(x.from)
-    local spot = try("cursor al otro lado", beyond, p, eye, ray, x.limit + 500)
+    -- El cable puede venir del otro lado: entonces las tomas están en el del jugador y se apunta sin más.
+    local here = G.dist(eye, p.other.frame.O) < G.dist(eye, p.frame.O)
+    if here and S.through then return nil end -- apunta a donde nace el cable: lo lleva el juego
+    local spot
+    if here then spot = try("cursor", cursor.trace, p.arch, eye, G.add(eye, G.mul(ray, x.limit + 3000)), { S.pc.Pawn })
+    else spot = try("cursor al otro lado", beyond, p, eye, ray, x.limit + 500) end
     for _, t in ipairs(spots[p] or {}) do
         if ok(t.ref and t.ref.Component or t.comp) then
-            local d = G.sub(G.mapPoint(p.other.frame, p.frame, t.pos), eye)
+            local d = G.sub(here and t.pos or G.mapPoint(p.other.frame, p.frame, t.pos), eye)
             local c = G.dot(d, ray) / G.len(d)
             local far = spot and G.dist(spot, t.pos)
             local on = c > AIM or far and far < TOUCH

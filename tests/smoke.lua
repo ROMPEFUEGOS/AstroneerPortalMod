@@ -635,6 +635,16 @@ end
 wires[#wires].dead = true; clock = clock + 1.1; step(2); clock = clock + 1.1; step(2)
 check(plugged == 9 and not stored(), "si lo desconecta el jugador no vuelve")
 for _, a in ipairs({ table.unpack(spawned, before + 1) }) do check(a.dead, "no quedan trozos de cable") end
+-- Un cable que nace al otro lado y se trae a una toma de este.
+local back = conn(plugB)
+back.CanConnect = function(_, r) return back.BreakDistance > 1e6 and r.Component == plugA end
+before = #spawned
+aim(back, G.v(600, 3000, 100)); clock = clock + 3; step(3)
+check(#spawned == before, "sin apuntar a la toma de este lado no hay guía")
+aim(back, ends[1].pos); clock = clock + 1; step(3)
+check(#spawned == before + 2, "un cable del otro lado se ofrece a la toma de este")
+back.dead = true; clock = clock + 1; step(3)
+check(plugged == 9, "si no se suelta no conecta")
 
 -- Automatización: el cable de la mano es el que se termina, justo al soltarlo.
 local auto = conn(plugA, nil, { wire = true, BreakDistance = 3000, ComponentBreakDistance = 3000 })
@@ -793,7 +803,11 @@ do
     local function untouched(what) step(); check(pov.Location.X == 800 and tool.MaxDistance == 1500, what); late() end
     step(); late()
     pc.ToolActiveItem = obj(); untouched("con la herramienta de terreno tampoco"); pc.ToolActiveItem = nil
-    pc.GrabbedCable = obj(); untouched("ni con un cable, que ya tiene su guía"); pc.GrabbedCable = false
+    pc.GrabbedCable = { IsValid = function() return true end, SourceSlot = { Component = obj({ GetOwner = function() return A end }) } }
+    untouched("ni con un cable de este lado, que ya tiene su guía")
+    pc.GrabbedCable.SourceSlot.Component = obj({ GetOwner = function() return B end })
+    step(); late(); step(); check(tool.MaxDistance > 9e5, "un cable que nace al otro lado lo lleva el juego"); late()
+    pc.GrabbedCable = false
     block = true; untouched("si hay algo delante del portal, manda eso"); block = false
     ground = G.v(1e6, 1800, 0); untouched("más allá del alcance normal no llega"); ground = G.v(1e6, 400, 0)
     pcm.PendingViewTarget.Target = obj(); untouched("en un cambio de cámara no se mete"); pcm.PendingViewTarget.Target = nil

@@ -49,7 +49,7 @@ function C.through(p, eye, ray)
     return cut, G.add(G.mapPoint(a, b, cut), dir), dir
 end
 
-local function trace(world, from, to, ignore)
+function C.trace(world, from, to, ignore)
     local hit = {}
     if static("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(world, from, to, 0, false, ignore, 0, hit, true, NONE, NONE, 0) then
         return vec(hit.ImpactPoint)
@@ -58,7 +58,7 @@ end
 
 -- Dónde da al otro lado un rayo que sale por el portal q.
 function C.hit(q, from, dir, reach)
-    return trace(q.arch, from, G.add(from, G.mul(dir, reach)), { q.arch, q.back, q.quad })
+    return C.trace(q.arch, from, G.add(from, G.mul(dir, reach)), { q.arch, q.back, q.quad })
 end
 
 -- Devuelve la cámara y el alcance. «inTime» es falso si ya se ha dibujado: la cámara es otra.
@@ -94,6 +94,16 @@ local function shift(pc, tool, p, from, hit)
     return true
 end
 
+-- Un cable que nace al otro lado se maneja allí; los que nacen en este los lleva cables.lua.
+local function cableHere(pc, p)
+    local cable = pc.GrabbedCable
+    if not ok(cable) then return false end
+    local from = cable.SourceSlot.Component
+    if not ok(from) then return true end
+    local at = loc(from:GetOwner())
+    return G.dist(at, p.frame.O) < G.dist(at, p.other.frame.O)
+end
+
 -- Portal por el que pasa el cursor, si al otro lado hay algo al alcance.
 local function aim(pc, tool)
     local pawn = pc.Pawn
@@ -108,8 +118,9 @@ local function aim(pc, tool)
             local left = reach - G.dist(loc(pawn), cut)
             local ignore = { p.arch, p.back, p.quad, pawn }
             if ok(item) then ignore[#ignore + 1] = item end
+            if cableHere(pc, p) then return because("cable en la mano") end
             if left <= 0 then return because("portal fuera de alcance") end
-            if trace(p.arch, eye, cut, ignore) then return because("hay algo delante del portal") end
+            if C.trace(p.arch, eye, cut, ignore) then return because("hay algo delante del portal") end
             local hit = C.hit(p.other, from, dir, left)
             if not hit then return because("nada al alcance al otro lado") end
             return p, from, hit
@@ -138,8 +149,7 @@ function C.tick(pc)
     S.through, fired = nil, false
     local pawn = pc.Pawn
     local tool = S.cfg.cursor ~= false and not S.join and not ok(pawn:GetAttachParentActor()) and pc:GetComponentByClass(static("/Script/Astro.MultiTool"))
-    local stop = not ok(tool) and "sin multiherramienta" or ok(pc.ToolActiveItem) and "herramienta en la mano" or ok(pc.GrabbedCable) and "cable en la mano"
-    if stop then because(stop) else
+    local stop = not ok(tool) and "sin multiherramienta" or ok(pc.ToolActiveItem) and "herramienta en la mano"    if stop then because(stop) else
         local p, from, hit = aim(pc, tool)
         if p then
             because(ready and "pasa al otro lado" or "esperando el aviso tardío")
