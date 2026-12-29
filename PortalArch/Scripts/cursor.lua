@@ -65,6 +65,44 @@ function C.hit(q, from, dir, reach)
     return C.trace(q.arch, from, G.add(from, G.mul(dir, reach)), { q.arch, q.back, q.quad })
 end
 
+-- El juego lleva al asiento, desde donde estén, al jugador y a la cámara: irían volando de un planeta a
+-- otro. El jugador cruza antes por el portal, como a pie, y la vista se queda a la salida, mirando cómo se
+-- monta, hasta que la cámara del vehículo se asienta. Entonces se pasa a ella con suavidad.
+local SETTLED, NEAR, PATIENCE = 60, 4000, 2.5 -- cm por fotograma, cm al jugador, s
+local function board(s, rig)
+    local a, b, pc, pawn = s.p.frame, s.p.other.frame, s.pc, s.pc.Pawn
+    lastP = nil
+    E.place(pawn, G.mapPoint(a, b, loc(pawn)), G.mapRot(a, b, E.rotOf(pawn)))
+    crossing.turnPlayer(pc, s.p, s.p.other)
+    E.place(s.rig, G.fromLocal(b, G.v(60, 0, 650)), G.mapRot(a, b, s.rot))
+    pc:SetViewTargetWithBlend(s.rig, 0, 0, 0, false)
+    rig:SetActorTickEnabled(false) -- que no coja impulso para volar de planeta a planeta
+    local adopt, since, last, calm = rig.bAdoptTransitionSourceView, os.clock(), nil, 0
+    rig.bAdoptTransitionSourceView = false -- de serie empieza donde estaba la anterior
+    local function riding() return ok(pc) and ok(rig) and ok(pc.Pawn) and ok(pc.Pawn:GetAttachParentActor()) end
+    local function finish(blend)
+        if riding() then pc:SetViewTargetWithBlend(rig, blend, 0, 0, false) end
+        E.after(1, function() if ok(rig) then rig.bAdoptTransitionSourceView = adopt end end)
+    end
+    local function watch()
+        if not riding() then return finish(0) end
+        local at = loc(rig)
+        calm = last and G.dist(at, last) < SETTLED and G.dist(at, loc(pc.Pawn)) < NEAR and calm + 1 or 0
+        last = at
+        if calm >= 3 or os.clock() - since > PATIENCE then return finish(0.4) end
+        E.after(0, watch)
+    end
+    E.after(0.05, function()
+        if ok(rig) then rig:SetActorTickEnabled(true) end
+        if not riding() then return finish(0) end
+        -- En marcha, pero sin enseñarla todavía.
+        pc:SetViewTargetWithBlend(rig, 5, 0, 0, false)
+        s.pcm.PendingViewTarget.Target = nil
+        watch()
+    end)
+    log("cursor: el jugador se monta al otro lado")
+end
+
 -- Devuelve la cámara y el alcance. «inTime» es falso si ya se ha dibujado: la cámara es otra.
 local function restore(inTime)
     local s = saved
@@ -75,12 +113,15 @@ local function restore(inTime)
     if not ok(s.pcm) then return end
     -- Si al pulsar el juego ha cambiado de cámara (al montarse en algo del otro lado), esa se respeta.
     local next_ = s.pcm.PendingViewTarget.Target
+    if not ok(next_) or same(next_, s.rig) then next_ = s.pcm.ViewTarget.Target end
     s.pcm.PendingViewTarget.Target = nil
     if ok(next_) and not same(next_, s.rig) then
-        local there = G.dist(loc(next_), s.at) > 5000
-        s.pc:SetViewTargetWithBlend(next_, there and 0 or 0.3, 0, 0, false)
         log("cursor: cambio de cámara a %s", E.name(next_))
-        if there then return end
+        if ok(s.pc.Pawn:GetAttachParentActor()) and G.dist(loc(next_), s.at) > 5000 and ok(s.rig) then
+            try("montarse al otro lado", board, s, next_)
+            return
+        end
+        s.pc:SetViewTargetWithBlend(next_, 0.3, 0, 0, false)
     end
     if inTime then
         local v = s.pcm.CameraCachePrivate.POV
@@ -95,7 +136,7 @@ local function shift(pc, tool, p, from, hit)
     local v = pcm.CameraCachePrivate.POV
     local r = v.Rotation
     local rot = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll }
-    saved = { pc = pc, rig = pcm.ViewTarget.Target, pcm = pcm, tool = tool, at = vec(v.Location), rot = rot, max = tool.MaxDistance, small = tool.SmallItemMaxDistance, widget = tool.MaxInteractionWidgetDistance, group = tool.PrimaryComponentTick.TickGroup }
+    saved = { pc = pc, p = p, rig = pcm.ViewTarget.Target, pcm = pcm, tool = tool, at = vec(v.Location), rot = rot, max = tool.MaxDistance, small = tool.SmallItemMaxDistance, widget = tool.MaxInteractionWidgetDistance, group = tool.PrimaryComponentTick.TickGroup }
     tool.PrimaryComponentTick.TickGroup = 0 -- el cursor se calcula al final del fotograma: se adelanta a antes del aviso tardío
     local to = G.mapRot(p.frame, p.other.frame, rot)
     v.Location.X, v.Location.Y, v.Location.Z = from.X, from.Y, from.Z

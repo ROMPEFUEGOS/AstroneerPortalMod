@@ -119,11 +119,11 @@ local function steady(r, c)
     r.rest[key].seen = r.rest[key].seen + 1 -- un tirón largo de un solo fotograma no es estar parado
 end
 
--- Si nadie va a bordo y el poste que llama está lejos del jugador, el juego no hace rodar el vagón: espera
--- 3 s y lo pone allí. Con un portal por medio el poste está a la vista aunque sea otro planeta, así que
--- durante esa espera se le lleva por la vía, al ritmo del juego, y este lo encuentra ya en su sitio.
--- Sin energía, con varios vagones o desde más tramos queda lo que haga el juego.
-local WAIT, TOP = 0.15, 2.6 -- s para ver que el juego no lo mueve; lo más que puede durar el viaje
+-- Con nadie a bordo y el siguiente poste lejos del jugador, el juego no mueve el vagón: lo deja quieto 3 s
+-- y lo pone en el poste que llama. Con un portal por medio ese poste está a la vista aunque sea otro planeta,
+-- así que durante esa espera se le lleva por la vía al ritmo del juego, que lo encuentra ya en su sitio.
+-- Sin energía o con varios vagones queda lo que haga el juego.
+local WAIT, TOP = 0.15, 2.6 -- s para ver que el juego no lo arranca; lo más que puede durar el viaje
 
 local function through(r, path)
     local seen = 0
@@ -140,25 +140,14 @@ local function powered(c)
     return on
 end
 
--- Parte del camino hecha a los t segundos: acelera, mantiene y frena.
-local function advance(length, top, rate, t)
-    local ramp = math.min(top / rate, math.sqrt(length / rate))
-    local cruise = (length - rate * ramp * ramp) / (rate * ramp)
-    local total = 2 * ramp + cruise
-    t = math.min(t * math.max(1, total / TOP), total)
-    local left = total - t
-    if t < ramp then return rate * t * t / 2 / length end
-    if left < ramp then return 1 - rate * left * left / 2 / length end
-    return rate * ramp * (t - ramp / 2) / length
-end
-
 local function plan(r, c)
-    local f, pos = r.near.frame, loc(c)
+    local f, pos, d = r.near.frame, loc(c), c.ReplicatedMovementData
     local space = where(r, pos)
     if not space then return nil end
     local here = G.toLocal(f, space == r.near and pos or G.mapPoint(space.frame, f, pos))
     local back = G.dist(here, r.curve.e) < G.dist(here, r.curve.s)
-    if G.dist(here, back and r.curve.e or r.curve.s) > 50 then return nil end
+    local gone = G.dist(here, back and r.curve.e or r.curve.s) -- si ya venía rodando, ha entrado un poco en el tramo
+    if gone > 300 then return nil end
     local arc, prev = { [0] = 0 }, G.curve(r.curve, 0)
     for i = 1, 100 do
         local q = G.curve(r.curve, i / 100)
@@ -166,17 +155,26 @@ local function plan(r, c)
     end
     local rot = rotOf(c)
     if space ~= r.near then rot = G.mapRot(space.frame, f, rot) end
-    local _, d = G.curve(r.curve, back and 1 or 0)
-    local ahead = G.dot(G.axes(rot), G.dirFromLocal(f, d)) >= 0 and 1 or -1
-    return { arc = arc, back = back, ahead = ahead, since = os.clock(), length = c.ReplicatedMovementData.DistanceFromTargetPost }
+    local _, t = G.curve(r.curve, back and 1 or 0)
+    local ahead = G.dot(G.axes(rot), G.dirFromLocal(f, t)) >= 0 and 1 or -1
+    local top = math.max(c.MaxSpeed, 1)
+    local rate = math.max(top * c.AccelerationRate, 1)
+    local left = arc[100] - gone
+    return { arc = arc, back = back, ahead = ahead, gone = gone, last = os.clock(), top = top, rate = rate,
+        speed = top * math.min(d.CurrentSpeedMultiplier, 1), haste = math.max(1, (left / top + top / rate) / TOP),
+        scale = d.DistanceFromTargetPost / math.max(left, 1) }
 end
 
 local function unit(v) return G.mul(v, 1 / G.len(v)) end
 
 local function ride(r, c, p)
-    local total = p.arc[100]
-    local done = advance(total, math.max(c.MaxSpeed, 1), math.max(c.MaxSpeed * c.AccelerationRate, 1), os.clock() - p.since)
-    local at, i = total * (p.back and 1 - done or done), 1
+    local total, now = p.arc[100], os.clock()
+    local dt = math.min(now - p.last, 0.1) * p.haste
+    p.last = now
+    local left = total - p.gone
+    p.speed = math.min(p.speed + p.rate * dt, p.top, math.sqrt(2 * p.rate * left)) -- acelera y frena a tiempo
+    p.gone = left < 1 and total or math.min(total, p.gone + math.max(p.speed, 30) * dt)
+    local at, i = p.back and total - p.gone or p.gone, 1
     while i < 100 and p.arc[i] < at do i = i + 1 end
     local q, d = G.curve(r.curve, (i - 1 + (at - p.arc[i - 1]) / math.max(p.arc[i] - p.arc[i - 1], 1e-3)) / 100)
     local f, g = r.near.frame, r.near.other.frame
@@ -185,23 +183,25 @@ local function ride(r, c, p)
     local y = G.v(up.Y * x.Z - up.Z * x.Y, up.Z * x.X - up.X * x.Z, up.X * x.Y - up.Y * x.X)
     local pos, rot = G.fromLocal(f, q), G.rotator(x, y, up)
     if q.X < 0 then pos, rot = G.mapPoint(f, g, pos), G.mapRot(f, g, rot) end
-    c.ReplicatedMovementData.DistanceFromTargetPost = p.length * (1 - done) -- si se cancela, el juego sabe por dónde iba
+    c.ReplicatedMovementData.DistanceFromTargetPost = (total - p.gone) * p.scale -- si se cancela, el juego sabe por dónde iba
     place(c, pos, rot)
 end
 
 local function called(r, c)
     local d, key, now = c.ReplicatedMovementData, c:GetAddress(), os.clock()
     r.trips = r.trips or {}
-    if not d.DesiredPath or #d.DesiredPath ~= 2 or d.movementState ~= 1 or d.CurrentSpeedMultiplier > 0 or #d.CurrentDriver > 0 then r.trips[key] = nil; return end
+    if d.CurrentRailConnectionID ~= r.id or not d.DesiredPath or #d.DesiredPath < 2 or d.movementState ~= 1 or #d.CurrentDriver > 0 then r.trips[key] = nil; return end
     local p = r.trips[key]
-    if not p then
-        r.trips[key] = { seen = now, skip = not through(r, d.DesiredPath) or not powered(c) or c:GetCurrentCaravanLength() > 1 }
-    elseif p.skip then return
-    elseif p.arc then ride(r, c, p)
-    elseif now - p.seen > WAIT then
-        r.trips[key] = plan(r, c) or { skip = true }
-        log("vagón %s: lo llaman por el portal; %s", name(c), r.trips[key].skip and "no está en un poste" or "va rodando")
+    if p and p.arc then ride(r, c, p); return end
+    if not p or math.abs(p.dist - d.DistanceFromTargetPost) > 0.5 then
+        r.trips[key] = { dist = d.DistanceFromTargetPost, since = now, frames = 0 } -- lo mueve el juego
+        return
     end
+    p.frames = p.frames + 1
+    if p.skip or p.frames < 2 or d.CurrentSpeedMultiplier < 0.2 and now - p.since < WAIT then return end
+    if not through(r, d.DesiredPath) or not powered(c) or c:GetCurrentCaravanLength() > 1 then p.skip = true; return end
+    r.trips[key] = plan(r, c)
+    if r.trips[key] then log("vagón %s: lo llaman por el portal; va rodando", name(c)) else p.skip = true; r.trips[key] = p end
 end
 
 -- Un vagón que ha salido de esta vía, o que va en la mano, ya no tiene sitio al que volver.

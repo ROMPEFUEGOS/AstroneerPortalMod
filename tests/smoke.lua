@@ -380,6 +380,7 @@ do
         d.DistanceFromTargetPost = 2500
         d.DesiredPath = setmetatable(list(l), { __len = function() return #l end })
     end
+    local extra = actor("PosteAnterior")
     for _, way in ipairs({ { first, last }, { last, first } }) do
         call(way[1], { comps[1], comps[2] })
         local prev, jumps, fast, crossed = way[1], 0, 0, 0
@@ -402,7 +403,14 @@ do
     call(first, { comps[2], actor("OtroPoste") }); still("si no pasa por el portal, es cosa del juego")
     power.CurrentAvailablePower = 0; call(first, { comps[2], comps[1] }); still("sin energía no rueda"); power.CurrentAvailablePower = 4
     d.CurrentDriver = { pawn }; call(first, { comps[2], comps[1] }); still("con alguien a bordo lo mueve el juego"); d.CurrentDriver = {}
-    d.CurrentSpeedMultiplier = 0.5; call(first, { comps[2], comps[1] }); still("si el juego ya lo mueve, no se toca"); d.CurrentSpeedMultiplier = 0
+    call(first, { comps[2], comps[1] })
+    for _ = 1, 60 do d.DistanceFromTargetPost = d.DistanceFromTargetPost - 5; step() end
+    check(G.dist(car.pos, first) < 1, "si el juego ya lo mueve, no se toca")
+    -- Viene lanzado de otro tramo y el juego lo congela al entrar en el del portal.
+    call(first, { extra, comps[1], comps[2] }); d.CurrentSpeedMultiplier = 1
+    step(4); local early = car.pos; step(6)
+    check(G.dist(car.pos, early) > 150, "sigue a la velocidad que traía")
+    step(160); check(G.dist(car.pos, last) < 1, "y llega al poste del otro lado"); d.CurrentSpeedMultiplier = 0
     long = 2; call(first, { comps[2], comps[1] }); still("con varios vagones tampoco"); long = 1
     hush(); d.DesiredPath, d.movementState = nil, nil
     car.pos, car.rot = G.v(200, 0, 0), old; r.rest = nil; clock = clock + 1; step(3)
@@ -928,16 +936,27 @@ do
     local seatRig, view, turns = actor("Camara del vagon", G.v(1e6, 900, 300)), nil, 0
     pc.SetViewTargetWithBlend = function(_, t, blend) view = { t, blend } end
     pcm.PendingViewTarget.Target = seatRig
-    late()
-    check(view and view[1] == seatRig and view[2] == 0 and not pcm.PendingViewTarget.Target, "la cámara del vagón se queda, sin volar de un planeta a otro")
-    check(tool.MaxDistance == 1500 and tool.PrimaryComponentTick.TickGroup == 7, "y el alcance vuelve")
     local was, turn, hang = pawn.pos, pc.SetControlRotation, pawn.GetAttachParentActor
     pc.SetControlRotation = function() turns = turns + 1 end
+    pawn.GetAttachParentActor = function() return car end
+    local start_, pa_ = pawn.pos, nil
+    for _, p in ipairs(require("state").portals) do if G.dist(start_, p.frame.O) < 5000 then pa_ = p end end
+    late()
+    check(view and view[1] == rig and view[2] == 0 and not pcm.PendingViewTarget.Target, "primero cruza la cámara de a pie")
+    check(G.dist(pawn.pos, G.mapPoint(pa_.frame, pa_.other.frame, start_)) < 1 and G.toLocal(pa_.other.frame, rig.pos).X > 0 and G.dist(rig.pos, pa_.other.frame.O) < 1000, "el jugador y su cámara salen por el otro portal, sin volar de un planeta a otro")
+    seatRig.SetActorTickEnabled, seatRig.bAdoptTransitionSourceView = function() end, true
+    for i = 1, 40 do seatRig.pos = G.v(1e6 + math.max(0, 9e5 - i * 1e5), 900, 300); step(); if i == 9 then check(view[1] == rig or view[2] == 5, "mientras la del vagón se asienta no se enseña") end end
+    check(view[1] == seatRig and view[2] < 1, "y desde allí entra la del vagón")
+    check(turns == 1, "la mirada cruza con él una sola vez")
+    -- Sin cambio de cámara, el asiento tarda un poco en llevárselo: entonces gira.
+    pawn.pos, pawn.GetAttachParentActor, turns = was, hang, 0
+    clock = clock + 1; step(); late(); step(); late(); step(); late()
+    check(tool.MaxDistance == 1500 and tool.PrimaryComponentTick.TickGroup == 7, "y el alcance vuelve")
     pawn.GetAttachParentActor = function() return car end
     step(3); check(turns == 0, "mientras el asiento no lo lleva, no gira")
     pawn.pos = G.v(1e6, 800, 50)
     step(3)
-    check(turns == 1, "la mirada cruza con él una sola vez")
+    check(turns == 1, "al llegar gira, una sola vez")
     pawn.pos, pawn.GetAttachParentActor, pc.SetControlRotation = was, hang, turn
     pawn.HeldItem, pc.GetComponentByClass, statics.LineTraceSingle = nil, comp, nil
 end
