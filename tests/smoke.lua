@@ -346,6 +346,67 @@ check(G.dist(native.s, posts[2].pos) < 1, "la curva pasa al espacio de B")
 check(G.dist(native.up, upB) > 0.05 and G.dot(native.up, lean) > 0.9, "y su arriba también: el vagón no sale tumbado")
 car.pos = G.v(1e6, -20, 0); clock = clock + 1; step()
 check(math.abs(car.pos.X - 20) < 1e-3, "y vuelve a A")
+-- Al dejarlo en el poste de B, el juego puede girarlo con la curva que está en A: quedaría de lado.
+do
+    local r = require("state").paths[1]
+    local a, b, rot = r.near.frame, r.near.other.frame, car.rot
+    local x = G.dirFromLocal(a, G.sub(r.curve.e, r.curve.s)); x = G.mul(x, 1 / G.len(x))
+    local u = G.dirFromLocal(a, r.twist.up); u = G.sub(u, G.mul(x, G.dot(u, x))); u = G.mul(u, 1 / G.len(u))
+    local y = G.v(u.Y * x.Z - u.Z * x.Y, u.Z * x.X - u.X * x.Z, u.X * x.Y - u.Y * x.X)
+    local function turned(q, want) local f, _, up = G.axes(q); local f2, _, up2 = G.axes(want); return G.dot(f, f2) > 0.999 and G.dot(up, up2) > 0.999 end
+    local inA = G.rotator(x, y, u)
+    local inB = G.mapRot(a, b, inA)
+    check(not turned(inA, inB), "los dos portales no miran igual")
+    local far = r.near.side == "a" and G.v(1e6, 1000, 0) or G.v(1200, 0, 0)
+    car.pos, car.rot = far, inA; clock = clock + 1; step()
+    check(turned(car.rot, inB) and G.dist(car.pos, far) < 1, "en el poste del otro lado se endereza sin moverse")
+    step(5); check(turned(car.rot, inB), "y no se vuelve a girar")
+    car.pos, car.rot = G.v(200, 0, 0), rot; r.rest = nil; clock = clock + 1; step(3)
+end
+-- Llamado sin nadie a bordo, el juego lo deja quieto y luego lo teletransporta: mientras, se le lleva por la vía.
+do
+    local r = require("state").paths[1]
+    local d, power, long, old = car.ReplicatedMovementData, { CurrentAvailablePower = 4 }, 1, car.rot
+    power.IsValid = function() return true end
+    car.PowerComponents, car.MaxSpeed, car.AccelerationRate = list({ power }), 2500, 1.2
+    car.GetCurrentCaravanLength = function() return long end
+    d.movementState, d.CurrentDriver, d.CurrentSpeedMultiplier = 1, {}, 0
+    local function hush() d.DesiredPath = {}; step() end
+    local first, last = G.v(1200, 0, 0), G.v(1e6, 1300, 0)
+    local function call(from, ends)
+        hush(); car.pos = from; r.rest = nil; step()
+        local l = {}
+        for i, c in ipairs(ends) do l[i] = { Component = c, SlotName = "x" } end
+        d.DistanceFromTargetPost = 2500
+        d.DesiredPath = setmetatable(list(l), { __len = function() return #l end })
+    end
+    for _, way in ipairs({ { first, last }, { last, first } }) do
+        call(way[1], { comps[1], comps[2] })
+        local prev, jumps, fast, crossed = way[1], 0, 0, 0
+        for _ = 1, 175 do -- 2,8 s
+            step()
+            local gone = G.dist(car.pos, prev)
+            if gone > 1e5 then crossed = crossed + 1 elseif gone > 60 then jumps = jumps + 1 end
+            if gone < 1e5 then fast = math.max(fast, gone) end
+            prev = car.pos
+        end
+        check(crossed == 1 and jumps == 0 and fast > 20, "rueda seguido y cruza una vez")
+        check(G.dist(car.pos, way[2]) < 1 and d.DistanceFromTargetPost < 1, "y llega a su poste antes de los 3 s")
+        local x = G.axes(car.rot)
+        local _, t = G.curve(r.curve, G.dist(G.toLocal(r.near.frame, G.dist(way[2], first) < 1 and first or G.mapPoint(r.near.other.frame, r.near.frame, last)), r.curve.s) < 1 and 0 or 1)
+        local side = (way[2] == first) == (r.near.side == "a") and r.near or r.near.other
+        local w = G.dirFromLocal(r.near.frame, t); if side ~= r.near then w = G.mapDir(r.near.frame, side.frame, w) end
+        check(math.abs(G.dot(x, w)) / G.len(w) > 0.999, "derecho sobre la vía")
+    end
+    local function still(what) step(60); check(G.dist(car.pos, first) < 1, what) end
+    call(first, { comps[2], actor("OtroPoste") }); still("si no pasa por el portal, es cosa del juego")
+    power.CurrentAvailablePower = 0; call(first, { comps[2], comps[1] }); still("sin energía no rueda"); power.CurrentAvailablePower = 4
+    d.CurrentDriver = { pawn }; call(first, { comps[2], comps[1] }); still("con alguien a bordo lo mueve el juego"); d.CurrentDriver = {}
+    d.CurrentSpeedMultiplier = 0.5; call(first, { comps[2], comps[1] }); still("si el juego ya lo mueve, no se toca"); d.CurrentSpeedMultiplier = 0
+    long = 2; call(first, { comps[2], comps[1] }); still("con varios vagones tampoco"); long = 1
+    hush(); d.DesiredPath, d.movementState = nil, nil
+    car.pos, car.rot = G.v(200, 0, 0), old; r.rest = nil; clock = clock + 1; step(3)
+end
 -- Parado, el juego lo lleva de golpe a la otra punta (al sacar algo de él): vuelve a su sitio.
 do
     local d, post = car.ReplicatedMovementData, comps[2]
@@ -857,6 +918,22 @@ do
     check(tool.MaxDistance == 1500, "tras un fotograma sin aviso, espera a que vuelva a llegar")
     local lens = require("state").shown.cam.CaptureComponent2D
     check(lens.CaptureSource == 8 and lens.PostProcessSettings.bOverride_ColorGradingIntensity and lens.PostProcessSettings.ColorGain.W == 1, "la vista lleva los contornos y no corrige el color dos veces")
+    -- Se monta en algo del otro lado: el juego cambia de cámara en mitad del cálculo.
+    pov.Location = G.v(800, 0, 250)
+    late(); step(); late(); step()
+    check(tool.MaxDistance > 9e5, "apunta al otro lado antes de montarse")
+    local seatRig, view, turns = actor("Camara del vagon", G.v(1e6, 900, 300)), nil, 0
+    pc.SetViewTargetWithBlend = function(_, t, blend) view = { t, blend } end
+    pcm.PendingViewTarget.Target = seatRig
+    late()
+    check(view and view[1] == seatRig and view[2] == 0 and not pcm.PendingViewTarget.Target, "la cámara del vagón se queda, sin volar de un planeta a otro")
+    check(tool.MaxDistance == 1500 and tool.PrimaryComponentTick.TickGroup == 7, "y el alcance vuelve")
+    local was, turn, hang = pawn.pos, pc.SetControlRotation, pawn.GetAttachParentActor
+    pc.SetControlRotation = function() turns = turns + 1 end
+    pawn.pos, pawn.GetAttachParentActor = G.v(1e6, 800, 50), function() return car end
+    step(3)
+    check(turns == 1, "la mirada cruza con él una sola vez")
+    pawn.pos, pawn.GetAttachParentActor, pc.SetControlRotation = was, hang, turn
     pawn.HeldItem, pc.GetComponentByClass, statics.LineTraceSingle = nil, comp, nil
 end
 
@@ -909,7 +986,7 @@ do
     local pa = { side = "a", arch = A, frame = G.frame(G.v(0, 0, 0), G.v(1, 0, 0), G.v(0, 1, 0), G.v(0, 0, 1), 1) }
     local pb = { side = "b", arch = B, frame = G.frame(G.v(1000, -1500, 0), G.v(0, 1, 0), G.v(-1, 0, 0), G.v(0, 0, 1), 1), other = pa }
     pa.other = pb
-    local r = { id = 5, near = pa, curve = { s = G.v(2000, 0, 0), st = G.v(-4000, 0, 0), e = G.v(-2000, 0, 0), et = G.v(-4000, 0, 0) } }
+    local r = { id = 5, near = pa, curve = { s = G.v(2000, 0, 0), st = G.v(-4000, 0, 0), e = G.v(-2000, 0, 0), et = G.v(-4000, 0, 0) }, twist = { up = G.v(0, 0, 1), r0 = 0, r1 = 0 } }
     local wagon, turned = actor("Vagon2", G.v(1990, 0, 0)), 0
     wagon.ReplicatedMovementData = { CurrentRailConnectionID = 5, DistanceFromTargetPost = 0 }
     pawn.GetAttachParentActor = function() return wagon end

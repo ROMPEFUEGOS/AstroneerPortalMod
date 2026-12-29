@@ -34,6 +34,20 @@ local function hangsFrom(a, set)
     return false
 end
 
+-- Según qué lado está girado el vagón. Al dejarlo en un poste, el juego toma el sitio del poste y el giro
+-- de la curva, que puede estar en el espacio del otro portal: quedaría de lado, con la vía atravesándolo.
+local function lean(r, rot, space)
+    local x, _, up = G.axes(rot)
+    local best, top = space, nil
+    for _, p in ipairs({ space, space.other }) do
+        local u, t = G.dirFromLocal(r.near.frame, r.twist.up), G.dirFromLocal(r.near.frame, G.sub(r.curve.e, r.curve.s))
+        if p ~= r.near then u, t = G.mapDir(r.near.frame, p.frame, u), G.mapDir(r.near.frame, p.frame, t) end
+        local fit = G.dot(up, u) / G.len(u) + math.abs(G.dot(x, t)) / G.len(t)
+        if not top or fit > top + 0.2 then best, top = p, fit end
+    end
+    return best
+end
+
 -- Distancia a la curva tal como se ve desde cada lado.
 local function track(r)
     if r.track then return r.track end
@@ -106,6 +120,95 @@ local function steady(r, c)
     r.rest[key].frame, r.rest[key].seen = T.frame, r.rest[key].seen + 1 -- un tirón largo de un solo fotograma no es estar parado
 end
 
+-- Si nadie va a bordo y el poste que llama está lejos del jugador, el juego no hace rodar el vagón: espera
+-- 3 s y lo pone allí. Con un portal por medio el poste está a la vista aunque sea otro planeta, así que
+-- durante esa espera se le lleva por la vía, al ritmo del juego, y este lo encuentra ya en su sitio.
+-- Sin energía, con varios vagones o desde más tramos queda lo que haga el juego.
+local WAIT, TOP = 0.15, 2.6 -- s para ver que el juego no lo mueve; lo más que puede durar el viaje
+
+local function through(r, path)
+    local seen = 0
+    path:ForEach(function(_, e)
+        local c = e:get().Component
+        for _, post in ipairs(r.ends) do if same(c, post) then seen = seen + 1 end end
+    end)
+    return seen == 2
+end
+
+local function powered(c)
+    local on = false
+    c.PowerComponents:ForEach(function(_, e) local p = e:get(); on = on or ok(p) and p.CurrentAvailablePower > 0 end)
+    return on
+end
+
+-- Parte del camino hecha a los t segundos: acelera, mantiene y frena.
+local function advance(length, top, rate, t)
+    local ramp = math.min(top / rate, math.sqrt(length / rate))
+    local cruise = (length - rate * ramp * ramp) / (rate * ramp)
+    local total = 2 * ramp + cruise
+    t = math.min(t * math.max(1, total / TOP), total)
+    local left = total - t
+    if t < ramp then return rate * t * t / 2 / length end
+    if left < ramp then return 1 - rate * left * left / 2 / length end
+    return rate * ramp * (t - ramp / 2) / length
+end
+
+local function plan(r, c)
+    local f, pos = r.near.frame, loc(c)
+    local space = where(r, pos)
+    if not space then return nil end
+    local here = G.toLocal(f, space == r.near and pos or G.mapPoint(space.frame, f, pos))
+    local back = G.dist(here, r.curve.e) < G.dist(here, r.curve.s)
+    if G.dist(here, back and r.curve.e or r.curve.s) > 50 then return nil end
+    local arc, prev = { [0] = 0 }, G.curve(r.curve, 0)
+    for i = 1, 100 do
+        local q = G.curve(r.curve, i / 100)
+        arc[i], prev = arc[i - 1] + G.dist(q, prev), q
+    end
+    local rot = rotOf(c)
+    if space ~= r.near then rot = G.mapRot(space.frame, f, rot) end
+    local _, d = G.curve(r.curve, back and 1 or 0)
+    local ahead = G.dot(G.axes(rot), G.dirFromLocal(f, d)) >= 0 and 1 or -1
+    return { arc = arc, back = back, ahead = ahead, since = os.clock(), length = c.ReplicatedMovementData.DistanceFromTargetPost }
+end
+
+local function unit(v) return G.mul(v, 1 / G.len(v)) end
+
+local function ride(r, c, p)
+    local total = p.arc[100]
+    local done = advance(total, math.max(c.MaxSpeed, 1), math.max(c.MaxSpeed * c.AccelerationRate, 1), os.clock() - p.since)
+    local at, i = total * (p.back and 1 - done or done), 1
+    while i < 100 and p.arc[i] < at do i = i + 1 end
+    local q, d = G.curve(r.curve, (i - 1 + (at - p.arc[i - 1]) / math.max(p.arc[i] - p.arc[i - 1], 1e-3)) / 100)
+    local f, g = r.near.frame, r.near.other.frame
+    local x, up = unit(G.mul(G.dirFromLocal(f, d), p.ahead)), G.dirFromLocal(f, r.twist.up)
+    up = unit(G.sub(up, G.mul(x, G.dot(up, x))))
+    local y = G.v(up.Y * x.Z - up.Z * x.Y, up.Z * x.X - up.X * x.Z, up.X * x.Y - up.Y * x.X)
+    local pos, rot = G.fromLocal(f, q), G.rotator(x, y, up)
+    if q.X < 0 then pos, rot = G.mapPoint(f, g, pos), G.mapRot(f, g, rot) end
+    c.ReplicatedMovementData.DistanceFromTargetPost = p.length * (1 - done) -- si se cancela, el juego sabe por dónde iba
+    place(c, pos, rot)
+end
+
+local function called(r, c)
+    local d, key, now = c.ReplicatedMovementData, c:GetAddress(), os.clock()
+    r.trips = r.trips or {}
+    if not d.DesiredPath or #d.DesiredPath ~= 2 or d.movementState ~= 1 or d.CurrentSpeedMultiplier > 0 or #d.CurrentDriver > 0 then r.trips[key] = nil; return end
+    local p = r.trips[key]
+    if not p then
+        r.trips[key] = { seen = now, skip = not through(r, d.DesiredPath) or not powered(c) or c:GetCurrentCaravanLength() > 1 }
+    elseif p.skip then return
+    elseif p.arc then ride(r, c, p)
+    elseif now - p.seen > WAIT then
+        r.trips[key] = plan(r, c) or { skip = true }
+        log("vagón %s: lo llaman por el portal; %s", name(c), r.trips[key].skip and "no está en un poste" or "va rodando")
+    end
+end
+
+function T.call(r, cars)
+    for _, c in ipairs(cars) do if ok(c) then try("vagón llamado", called, r, c) end end
+end
+
 -- Coloca cada vagón de esta vía en su lado. Los vagones enganchados cuelgan unos de otros: al mover
 -- uno se van los demás, así que se apuntan antes todos los sitios y se ponen del primero al último.
 function T.arrange(pc, r, cars, on)
@@ -119,7 +222,8 @@ function T.arrange(pc, r, cars, on)
         local space, side
         if free then space, side = where(r, loc(c), r.sides[key]) end
         if space then
-            if side ~= space then moved[key] = { space, side } end
+            local tilt = lean(r, rotOf(c), space)
+            if side ~= space or side ~= tilt then moved[key] = { space, side, tilt } end
             local before = r.sides[key]
             r.sides[key] = side
             if before and before ~= side then
@@ -138,7 +242,8 @@ function T.arrange(pc, r, cars, on)
     for _, c in ipairs(cars) do
         if ok(c) and hangsFrom(c, moved) then
             local s, m = { car = c, pos = loc(c), rot = rotOf(c), depth = depth(c) }, moved[c:GetAddress()]
-            if m then s.pos, s.rot = G.mapPoint(m[1].frame, m[2].frame, s.pos), G.mapRot(m[1].frame, m[2].frame, s.rot) end
+            if m and m[1] ~= m[2] then s.pos = G.mapPoint(m[1].frame, m[2].frame, s.pos) end
+            if m and m[3] ~= m[2] then s.rot = G.mapRot(m[3].frame, m[2].frame, s.rot) end
             spots[#spots + 1] = s
         end
     end

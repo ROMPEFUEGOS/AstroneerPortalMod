@@ -10,6 +10,7 @@ local G = require("geom")
 local S = require("state")
 local E = require("engine")
 local ok, try, log, vec, loc, static = E.ok, E.try, E.log, E.vec, E.loc, E.static
+local same = E.same
 local C = {}
 local NONE = { R = 0, G = 0, B = 0, A = 0 }
 local MARGIN = 500
@@ -20,6 +21,7 @@ local good, bad = 0, 0
 
 -- Por qué no pasa: se apunta solo cuando cambia, o el registro se llenaría.
 local why
+local lastP, lastAt = nil, -9 -- portal por el que ha pasado el cursor hace poco
 local function because(text)
     if text ~= why then why = text; log("cursor: %s", text) end
 end
@@ -70,7 +72,15 @@ local function restore(inTime)
     if ok(s.tool) then s.tool.PrimaryComponentTick.TickGroup = s.group; s.tool.MaxDistance, s.tool.SmallItemMaxDistance, s.tool.MaxInteractionWidgetDistance = s.max, s.small, s.widget end
     if ok(s.cable) then s.cable.PrimaryActorTick.TickGroup = s.cableGroup end
     if not ok(s.pcm) then return end
+    -- Si al pulsar el juego ha cambiado de cámara (al montarse en algo del otro lado), esa se respeta.
+    local next_ = s.pcm.PendingViewTarget.Target
     s.pcm.PendingViewTarget.Target = nil
+    if ok(next_) and not same(next_, s.rig) then
+        local there = G.dist(loc(next_), s.at) > 5000
+        s.pc:SetViewTargetWithBlend(next_, there and 0 or 0.3, 0, 0, false)
+        log("cursor: cambio de cámara a %s", E.name(next_))
+        if there then return end
+    end
     if inTime then
         local v = s.pcm.CameraCachePrivate.POV
         v.Location.X, v.Location.Y, v.Location.Z = s.at.X, s.at.Y, s.at.Z
@@ -84,7 +94,7 @@ local function shift(pc, tool, p, from, hit)
     local v = pcm.CameraCachePrivate.POV
     local r = v.Rotation
     local rot = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll }
-    saved = { pcm = pcm, tool = tool, at = vec(v.Location), rot = rot, max = tool.MaxDistance, small = tool.SmallItemMaxDistance, widget = tool.MaxInteractionWidgetDistance, group = tool.PrimaryComponentTick.TickGroup }
+    saved = { pc = pc, rig = pcm.ViewTarget.Target, pcm = pcm, tool = tool, at = vec(v.Location), rot = rot, max = tool.MaxDistance, small = tool.SmallItemMaxDistance, widget = tool.MaxInteractionWidgetDistance, group = tool.PrimaryComponentTick.TickGroup }
     tool.PrimaryComponentTick.TickGroup = 0 -- el cursor se calcula al final del fotograma: se adelanta a antes del aviso tardío
     local to = G.mapRot(p.frame, p.other.frame, rot)
     v.Location.X, v.Location.Y, v.Location.Z = from.X, from.Y, from.Z
@@ -155,6 +165,18 @@ end
 
 function C.drop() restore(false); beyond.drop(); check, S.through = nil, nil end
 
+-- Montarse en algo del otro lado es cruzar: la mirada y el planeta van con el jugador.
+local function boarded(pc, seated)
+    local p = lastP
+    if not seated or not p then return end
+    lastP = nil
+    if os.clock() - lastAt > 1 or not ok(p.arch) or not ok(p.other.arch) then return end
+    local at = loc(pc.Pawn)
+    if G.dist(at, p.other.frame.O) > G.dist(at, p.frame.O) then return end
+    crossing.turnPlayer(pc, p, p.other)
+    log("cursor: el jugador se monta al otro lado")
+end
+
 -- Lo último del bucle: a partir de aquí la cámara del juego puede no ser la que se ve.
 function C.tick(pc)
     restore(false)
@@ -162,6 +184,7 @@ function C.tick(pc)
     local was, ready = S.through, fired
     S.through, fired = nil, false
     local pawn = pc.Pawn
+    try("montarse", boarded, pc, ok(pawn:GetAttachParentActor()))
     local tool = S.cfg.cursor ~= false and not S.join and not ok(pawn:GetAttachParentActor()) and pc:GetComponentByClass(static("/Script/Astro.MultiTool"))
     local stop = not ok(tool) and "sin multiherramienta" or ok(pc.ToolActiveItem) and "herramienta en la mano" or walking(pc) and "andando"
     if stop then because(stop) else
@@ -171,6 +194,7 @@ function C.tick(pc)
             late.run(pc:GetWorld(), function() fired = true; restore(true) end)
             if ready and shift(pc, tool, p, from, hit) then
                 S.through, check = p, hit
+                lastP, lastAt = p, os.clock()
                 crossing.bring(pawn.HeldItem, p, p.other, hit)
             end
         end

@@ -51,7 +51,7 @@ local function forget(r)
 end
 
 local function start(world, kind, net, near, saved, c)
-    local r = { kind = kind, near = near, space = near, saved = saved, id = c.id, net = net }
+    local r = { kind = kind, near = near, space = near, saved = saved, id = c.id, net = net, ends = { c.from.Component, c.to.Component } }
     local first = G.toLocal(near.frame, loc(c.one))
     local oneHere = G.dist(first, saved.np) < S.SPOT_TOL
     local same = oneHere == saved.oneNear
@@ -215,6 +215,7 @@ function P.tick(pc)
                 if not r.told then r.told = true; log("%s %d: el juego recalculó la curva; repuesta", r.kind.name, r.id) end
                 setNative(r)
             end
+            if r.kind.cars then trains.call(r, S.cars[r.kind.id] or {}) end
             local group = r.kind.cars and carsOn(r) or {}
             if #group > 0 then busy = true; moveCars(pc, r, group) end
         end

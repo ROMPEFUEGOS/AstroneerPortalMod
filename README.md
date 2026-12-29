@@ -70,7 +70,7 @@ Sin comprobar en el juego (solo en la simulación de `tests/smoke.lua` o ni eso)
 - Guía de vías, unión rápida y orientación del vagón entre planetas.
 - Andamios, anclajes, cables eléctricos y de automatización, y sus bloqueos.
 - Trenes de varios vagones, tractor con remolques, brazo automático y repetidor de proximidad a través del portal.
-- El cursor a través del portal: coger, colocar y pulsar. El 29/12/2026 se confirmó coger, soltar, encajar en ranuras y accionar con F; también el cartel y el contorno del objeto señalado, los cables del otro lado y que andar hacia el portal no tuerce los controles. Falta confirmar el cursor sobre vagones: llamarlos con un clic, señalarlos y llevarlos en la mano al otro lado.
+- El cursor a través del portal: coger, colocar y pulsar. El 29/12/2026 se confirmó coger, soltar, encajar en ranuras y accionar con F; también el cartel y el contorno del objeto señalado, los cables del otro lado y que andar hacia el portal no tuerce los controles. Falta que un jugador confirme cómo se ve un vagón llamado (medido en la partida: rueda, cruza y queda derecho en los dos sentidos), montarse en él por el portal con la cámara siguiéndole, y llevarlo en la mano al otro lado. Llamado con varios vagones enganchados, desde más de un tramo de distancia o sin energía, aparece en el poste a los 3 s, como hace el juego con los postes lejanos.
 - Cruce de raíles junto a un portal.
 - Reparación de un poste si la partida se guarda a media unión (`moves.lua`).
 - Que los cables guardados se vuelvan a conectar al cargar.
