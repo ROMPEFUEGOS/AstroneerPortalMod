@@ -164,3 +164,6 @@ Cada error distinto sale una vez en `PortalArch.log` con su traza; F9 enseña cu
 - [RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) v4.0.0 (MIT): se descarga al instalar, con SHA-256 fijado.
 - [AstroTechies/astroneermodding](https://github.com/AstroTechies/astroneermodding): volcado de clases del juego, solo como consulta.
 - [Astroneer-SphericalFlatten](https://github.com/c-jj55/Astroneer-SphericalFlatten) (MIT): referencia de compatibilidad y de los avisos en pantalla.
+
+## Licencia
+[MIT](LICENSE): puedes usarlo, modificarlo y compartirlo citando el origen. Cubre el código de este repositorio, no el `.pak` que se genera, que contiene datos del juego y pertenece a sus autores.
