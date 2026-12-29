@@ -5,6 +5,7 @@
 -- amplía el alcance hasta donde da el rayo; antes de dibujar se deja todo como estaba.
 local crossing = require("crossing")
 local late = require("late")
+local beyond = require("beyond")
 local G = require("geom")
 local S = require("state")
 local E = require("engine")
@@ -67,6 +68,7 @@ local function restore(inTime)
     saved = nil
     if not s then return end
     if ok(s.tool) then s.tool.PrimaryComponentTick.TickGroup = s.group; s.tool.MaxDistance, s.tool.SmallItemMaxDistance, s.tool.MaxInteractionWidgetDistance = s.max, s.small, s.widget end
+    if ok(s.cable) then s.cable.PrimaryActorTick.TickGroup = s.cableGroup end
     if not ok(s.pcm) then return end
     s.pcm.PendingViewTarget.Target = nil
     if inTime then
@@ -89,6 +91,12 @@ local function shift(pc, tool, p, from, hit)
     v.Rotation.Pitch, v.Rotation.Yaw, v.Rotation.Roll = to.Pitch, to.Yaw, to.Roll
     -- Con un destino pendiente el juego usa esa cámara y no la del brazo; es la misma, así que no cambia de plano.
     pcm.PendingViewTarget.Target = pcm.ViewTarget.Target
+    local cable = pc.GrabbedCable
+    if ok(cable) then -- también mira el cursor al final del fotograma
+        saved.cable, saved.cableGroup = cable, cable.PrimaryActorTick.TickGroup
+        cable.PrimaryActorTick.TickGroup = 0
+        beyond.wake(cable)
+    end
     local far = G.dist(loc(pc.Pawn), hit) + MARGIN
     tool.MaxDistance, tool.SmallItemMaxDistance, tool.MaxInteractionWidgetDistance = far, far, far
     return true
@@ -139,7 +147,7 @@ local function verify(pc)
     if not right and bad == 60 and good == 0 then log("cursor: el juego no sigue el rayo al otro lado") end
 end
 
-function C.drop() restore(false); check, S.through = nil, nil end
+function C.drop() restore(false); beyond.drop(); check, S.through = nil, nil end
 
 -- Lo último del bucle: a partir de aquí la cámara del juego puede no ser la que se ve.
 function C.tick(pc)
@@ -149,7 +157,8 @@ function C.tick(pc)
     S.through, fired = nil, false
     local pawn = pc.Pawn
     local tool = S.cfg.cursor ~= false and not S.join and not ok(pawn:GetAttachParentActor()) and pc:GetComponentByClass(static("/Script/Astro.MultiTool"))
-    local stop = not ok(tool) and "sin multiherramienta" or ok(pc.ToolActiveItem) and "herramienta en la mano"    if stop then because(stop) else
+    local stop = not ok(tool) and "sin multiherramienta" or ok(pc.ToolActiveItem) and "herramienta en la mano"
+    if stop then because(stop) else
         local p, from, hit = aim(pc, tool)
         if p then
             because(ready and "pasa al otro lado" or "esperando el aviso tardío")
@@ -160,6 +169,8 @@ function C.tick(pc)
             end
         end
     end
+    try("cartel", beyond.tooltip, pc, tool, S.through)
+    beyond.tick()
     if was and was ~= S.through and ok(was.arch) and ok(was.other.arch) then crossing.bring(pawn.HeldItem, was.other, was, loc(pawn)) end
 end
 

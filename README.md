@@ -70,8 +70,7 @@ Sin comprobar en el juego (solo en la simulación de `tests/smoke.lua` o ni eso)
 - Guía de vías, unión rápida y orientación del vagón entre planetas.
 - Andamios, anclajes, cables eléctricos y de automatización, y sus bloqueos.
 - Trenes de varios vagones, tractor con remolques, brazo automático y repetidor de proximidad a través del portal.
-- El cursor a través del portal: coger, colocar y pulsar. El 29/12/2026 se confirmó coger objetos del otro lado y soltarlos allí; faltan ranuras y botones, y no se ve el resaltado del objeto señalado.
-- El color de la energía en el cable eléctrico partido.
+- El cursor a través del portal: coger, colocar y pulsar. El 29/12/2026 se confirmó coger, soltar, encajar en ranuras y accionar con F; falta confirmar el cartel del objeto señalado y el dibujo de los cables que se llevan por el otro lado.
 - Cruce de raíles junto a un portal.
 - Reparación de un poste si la partida se guarda a media unión (`moves.lua`).
 - Que los cables guardados se vuelvan a conectar al cargar.
@@ -88,7 +87,7 @@ Todo en `PortalArch/Scripts/`. El estado común vive en `state.lua` y solo `engi
 - Base: `geom` (geometría pura), `links` (formato de guardado), `state`, `engine` (registro, errores, búsquedas).
 - Portal: `channel`, `panel`, `scan` (encuentra arcos y forma parejas), `portal`, `view`, `planet`, `crossing`, `guard` (qué impide moverlo).
 - Vías y andamios: `kinds` (diferencias entre los dos), `curves`, `paths`, `joiner`, `guide`.
-- `cursor` (señalar, coger y colocar a través del portal) y `late` (avisos a mitad del fotograma).
+- `cursor` (señalar, coger y colocar a través del portal), `beyond` (cartel y cables del otro lado) y `late` (avisos a mitad del fotograma).
 - `trains` (vagones), `arms` (brazo automático), `repeaters` (repetidor de proximidad) y `loose` (objetos sueltos).
 - Anclajes y cables: `rope` (dibujo común), `tethers`, `cables`.
 - `main` (bucle y teclas) y `diagnose` (F9).

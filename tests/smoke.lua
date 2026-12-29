@@ -803,11 +803,31 @@ do
     local function untouched(what) step(); check(pov.Location.X == 800 and tool.MaxDistance == 1500, what); late() end
     step(); late()
     pc.ToolActiveItem = obj(); untouched("con la herramienta de terreno tampoco"); pc.ToolActiveItem = nil
-    pc.GrabbedCable = { IsValid = function() return true end, SourceSlot = { Component = obj({ GetOwner = function() return A end }) } }
+    pc.GrabbedCable = { IsValid = function() return true end, SourceSlot = { Component = obj({ GetOwner = function() return A end }) },
+        PrimaryActorTick = { TickGroup = 5 }, AdaptiveTickComponent = obj({ FarTickDistance = 10000, NearTickDistance = 5000 }), Built = true,
+        GetAddress = function() return -1 end, SetActorTickEnabled = function() end }
     untouched("ni con un cable de este lado, que ya tiene su guía")
     pc.GrabbedCable.SourceSlot.Component = obj({ GetOwner = function() return B end })
-    step(); late(); step(); check(tool.MaxDistance > 9e5, "un cable que nace al otro lado lo lleva el juego"); late()
+    step(); late(); step(); check(tool.MaxDistance > 9e5, "un cable que nace al otro lado lo lleva el juego")
+    local far = pc.GrabbedCable
+    check(far.PrimaryActorTick.TickGroup == 0 and far.AdaptiveTickComponent.FarTickDistance > 1e6, "se calcula con la cámara del otro lado y no se duerme"); late()
+    check(far.PrimaryActorTick.TickGroup == 5, "y vuelve a su turno")
+    local goal, tip = G.v(1e6, 300, 40), G.v(1e6, 100, 0)
+    far.TargetSlot = { Component = obj({ GetSlotTransform = function() return { Translation = goal } end }) }
+    far.SplineMeshComponent = obj({ GetEndPosition = function() return tip end, SetEndPosition = function(_, v) tip = v end })
     pc.GrabbedCable = false
+    clock = clock + 6; step(); late()
+    check(G.dist(tip, goal) < 1 and far.AdaptiveTickComponent.FarTickDistance == 10000, "al soltarlo el dibujo acaba en la toma y vuelve a dormirse")
+    local peg = obj({ K2_GetComponentLocation = function() return G.v(1e6, 500, 100) end })
+    local sign = obj({ AnchorReferenceComponent = peg })
+    sign.SetCustomTooltipReferenceAnchor = function(_, c) sign.AnchorReferenceComponent = c end
+    tool.CurrentFocusedTooltip = sign
+    step(); late(); step()
+    local mine = spawned[#spawned]
+    check(sign.AnchorReferenceComponent == mine.StaticMeshComponent and G.dist(mine.pos, G.v(-500, 0, 100)) < 1e-3, "el cartel sale donde se ve el objeto por el portal")
+    late(); looking = G.v(500, 3000, 0); step()
+    check(sign.AnchorReferenceComponent == peg, "y al apartar el cursor recupera su sitio")
+    tool.CurrentFocusedTooltip = nil; looking = G.v(-400, 0, 0); step(); late(); step(); late()
     block = true; untouched("si hay algo delante del portal, manda eso"); block = false
     ground = G.v(1e6, 1800, 0); untouched("más allá del alcance normal no llega"); ground = G.v(1e6, 400, 0)
     pcm.PendingViewTarget.Target = obj(); untouched("en un cambio de cámara no se mete"); pcm.PendingViewTarget.Target = nil
