@@ -64,13 +64,13 @@ Comprobado en el juego:
 
 - Vías entre planetas, vista del terreno del otro planeta, y que con una vía no se cambie el canal ni se suelte el arco.
 - Llevar algo en la mano y lanzar objetos por el portal, llamar a un vagón desde una estación al otro lado, y cargar una partida con una vía puesta. Cruzar con el VTOL. Conectar un cable eléctrico apuntando por el portal.
-- Sacar un objeto de un vagón llamado desde el otro lado. Una vez el vagón saltó a la otra punta de la vía; no se conoce la causa y el mod lo devolvería a su sitio.
+- Sacar un objeto de un vagón llamado desde el otro lado. Un vagón parado que salta a la otra punta de la vía sin que nadie lo llame vuelve a su sitio.
 
 Sin comprobar en el juego (solo en la simulación de `tests/smoke.lua` o ni eso):
 - Guía de vías, unión rápida y orientación del vagón entre planetas.
 - Andamios, anclajes, cables eléctricos y de automatización, y sus bloqueos.
 - Trenes de varios vagones, tractor con remolques, brazo automático y repetidor de proximidad a través del portal.
-- El cursor a través del portal: coger, colocar y pulsar. El 29/12/2026 se confirmó coger, soltar, encajar en ranuras y accionar con F; también el cartel del objeto señalado y los cables del otro lado. Falta confirmar en pantalla el contorno y que andar hacia el portal no tuerce los controles.
+- El cursor a través del portal: coger, colocar y pulsar. El 29/12/2026 se confirmó coger, soltar, encajar en ranuras y accionar con F; también el cartel y el contorno del objeto señalado, los cables del otro lado y que andar hacia el portal no tuerce los controles. Falta confirmar el cursor sobre vagones: llamarlos con un clic, señalarlos y llevarlos en la mano al otro lado.
 - Cruce de raíles junto a un portal.
 - Reparación de un poste si la partida se guarda a media unión (`moves.lua`).
 - Que los cables guardados se vuelvan a conectar al cargar.
