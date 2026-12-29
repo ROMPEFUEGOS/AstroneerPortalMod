@@ -171,7 +171,9 @@ local function cross(pc, m, from, to)
     end
     m.last, m.leaving = {}, to
     for _, o in ipairs(S.movers) do
-        for _, a in ipairs(group) do if o.actor == a then o.last, o.leaving = {}, to end end
+        for _, a in ipairs(group) do
+            if o.actor == a then o.last, o.leaving, o.behind = {}, to, push == 0 and a ~= m.actor and a:GetAddress() ~= m.actor:GetAddress() end
+        end
     end
     log("cruce de %d objeto(s), primero %s", #group, m.actor:GetFName():ToString())
 end
@@ -234,7 +236,9 @@ function X.tick(pc)
                     elseif p.ready and l.X > 0 and G.inWindow(l, p.frame.S, win) then
                         p.open = true
                     end
-                    if p.ready and G.crossed(m.last[p], l, p.frame.S, win) then
+                    -- Mientras el convoy sale manda el primero que cruzó: si un remolque recula un poco en la salida
+                    -- vuelve al sitio de detrás del que venía, y no se lleva a todos de vuelta.
+                    if p.ready and not (m.behind and m.leaving == p) and G.crossed(m.last[p], l, p.frame.S, win) then
                         cross(pc, m, p, p.other)
                         p.other.open = true
                         break

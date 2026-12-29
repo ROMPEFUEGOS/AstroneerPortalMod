@@ -580,9 +580,27 @@ for _, a in ipairs(posts) do a.state = 3 end
 posts[1].pos = G.v(1250, 0, 0)
 for _ = 1, 900 do if not state_.join then step() end end
 check(state_.join and posts[2].pos.X < 5e5, "el poste está fuera de su sitio mientras se une")
+check(net.MaxRailAttachDistance < 5000, "y no alcanza a otros postes de este lado")
 local ghost = posts[2].pos
 state_.abort(); for _, a in ipairs(posts) do a.state = 2 end
-check(not state_.join and G.dist(posts[2].pos, G.v(1e6, 1300, 0)) < 1 and net.RailDeformDefaultParams.Intensity == 7, "al cortarla todo vuelve a su sitio")
+check(not state_.join and G.dist(posts[2].pos, G.v(1e6, 1300, 0)) < 1 and net.RailDeformDefaultParams.Intensity == 7 and net.MaxRailAttachDistance == 5000, "al cortarla todo vuelve a su sitio")
+-- Si aun así se engancha a un vecino, se quita esa unión; si el vecino tiene otras, se respeta.
+do
+    local K, J = require("kinds"), require("joiner")
+    local near, far, was = actor("Vecino", G.v(2500, 900, 0)), actor("Lejano", G.v(6000, 900, 0)), net.ReplicatedRailConnections
+    local ups, downs = 0, 0
+    local function post(a) return obj({ GetOwner = function() return a end, HandlePickedUp = function() ups = ups + 1 end, HandleDropped = function() downs = downs + 1 end }) end
+    local function conn(id, x, y) return { ConnectionId = id, bIsIndicator = false, PostOneSlot = { Component = x, SlotName = slotName }, PostTwoSlot = { Component = y, SlotName = slotName } } end
+    local pn, pf = post(near), post(far)
+    local fake = { conn(1, comps[2], comps[1]), conn(2, comps[2], pn), conn(3, pn, pf) }
+    net.ReplicatedRailConnections = { Items = list(fake) }
+    check(J.unhook(K.byId.rail, net, posts[2], posts[1]) == true and ups == 0, "un vecino con otra vía no se toca")
+    fake[3] = nil
+    check(J.unhook(K.byId.rail, net, posts[2], posts[1]) == false and ups == 1, "un vecino suelto se desengancha")
+    clock = clock + 1; step(2)
+    check(downs == 1 and G.dist(near.pos, G.v(2500, 900, 0)) < 1, "y se queda donde estaba")
+    net.ReplicatedRailConnections = was
+end
 conns[1] = nil; clock = clock + 3; step()
 posts[2].pos, state_.born = ghost, clock; clock = clock + 3; step()
 check(G.dist(posts[2].pos, G.v(1e6, 1300, 0)) < 1, "si la partida se guardó así, se repara al entrar")
@@ -902,6 +920,18 @@ for y = -1600, 100, 100 do
     trailer.pos = G.v(1e6 + 100, y, 50); rover.pos = G.v(1e6 + 5000, 0, 50); pawn.pos = G.v(1e6 + 1300, 900, 50); step()
     for _, p in ipairs(ST.portals) do if p.arch == B then check(p.back.collision == 0, "la espalda no lo frena en y=" .. y) end end
 end
+-- Un remolque que recula en la salida no devuelve el convoy; si recula el primero, sí.
+pawn.pos = G.v(500, 500, 50); drive(9e5); clock = clock + 5; step(2)
+drive(300); trailer.pos = G.v(700, 100, 50); clock = clock + 3; step(2)
+drive(-10); trailer.pos = G.v(390, 100, 50); step()
+check(rover.pos.X > 9e5 and trailer.pos.Y < 0, "sale el tractor y el remolque queda detrás")
+pawn.pos = G.v(1e6 + 600, 500, 50); rover.pos = G.v(1e6 + 100, 450, 50); trailer.pos = G.v(1e6 + 100, 40, 50); clock = clock + 0.5; step(2)
+trailer.pos = G.v(1e6 + 100, -40, 50); step()
+check(rover.pos.X > 9e5 and trailer.pos.X > 9e5, "el remolque recula y nadie vuelve")
+for _, p in ipairs(ST.portals) do if p.arch == B then check(p.back.collision == 0, "y la espalda no lo frena") end end
+rover.pos = G.v(1e6 + 100, 40, 50); trailer.pos = G.v(1e6 + 100, -360, 50); step()
+rover.pos = G.v(1e6 + 100, -40, 50); trailer.pos = G.v(1e6 + 100, -440, 50); step()
+check(rover.pos.X < 9e5 and trailer.pos.X < 9e5, "recula el tractor y vuelven los dos")
 FindAllOf = before5
 
 -- Avión: guarda su velocidad aparte. Y lo que se lleva en la mano pasa con quien lo lleva.

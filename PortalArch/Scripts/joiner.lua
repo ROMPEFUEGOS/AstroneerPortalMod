@@ -9,7 +9,7 @@ local L = require("links")
 local G = require("geom")
 local S = require("state")
 local E = require("engine")
-local ok, try, log, vec, loc, rotOf, all, place, toast, name = E.ok, E.try, E.log, E.vec, E.loc, E.rotOf, E.all, E.place, E.toast, E.name
+local ok, same, try, log, vec, loc, rotOf, all, place, toast, name, after = E.ok, E.same, E.try, E.log, E.vec, E.loc, E.rotOf, E.all, E.place, E.toast, E.name, E.after
 local J = {}
 
 -- En la mano o como silueta de colocación.
@@ -175,6 +175,33 @@ local function record(kind, p, sp, base, pos, c, had, profile)
     }
 end
 
+-- Si aun así el poste se ha enganchado a otro más cercano, esa unión cruzaría el espacio y le dejaría sin
+-- ranura. Se quita cogiendo y soltando el otro en su sitio, si no tiene más uniones que perder.
+-- Devuelve false mientras queda algo por soltar.
+function J.unhook(kind, net, actor, base)
+    local live, clear = K.connections(kind, net), true
+    for _, c in ipairs(live) do
+        local mine = same(c.one, actor) and c.to or same(c.two, actor) and c.from
+        local other = mine and mine.Component:GetOwner()
+        if other and not c.guide and not same(other, base) then
+            local n = 0
+            for _, x in ipairs(live) do if same(x.one, other) or same(x.two, other) then n = n + 1 end end
+            log("%s %d de más con %s%s", kind.name, c.id, name(other), n > 1 and "; tiene otras uniones, no se toca" or "; se quita")
+            if n == 1 then
+                local post, pos, rot = mine.Component, loc(other), rotOf(other)
+                clear = false
+                post:HandlePickedUp(true)
+                after(0.4, function()
+                    if not ok(other) or not ok(post) then return end
+                    place(other, pos, rot)
+                    post:HandleDropped(other:K2_GetRootComponent(), pos, vec(other:GetActorUpVector()))
+                end)
+            end
+        end
+    end
+    return clear
+end
+
 function J.unite(pc, kind, p, pick)
     local net = K.networkOf(kind)
     if S.join or not p or not net then return end
@@ -197,12 +224,14 @@ function J.unite(pc, kind, p, pick)
     end
     -- Crear una unión excava el terreno por donde pasa, también bajo el arco.
     local dig = net[kind.deform]
-    local power = dig.Intensity
+    local power, reach = dig.Intensity, net[kind.max]
     dig.Intensity = 0
+    -- Aquí al lado puede haber otros postes sueltos, y el juego lo engancharía también a ellos.
+    net[kind.max] = math.min(reach, math.max(pick.dist, G.dist(ghost, loc(base))) + 200)
     log("unir %s: %s + %s, %.0f cm", kind.name, name(base), name(actor), G.dist(ghost, loc(base)))
     local t0, dropped, done, built, had, profile = os.clock(), false, nil, nil, nil, nil
     local function finish()
-        if ok(net) then net[kind.deform].Intensity = power end
+        if ok(net) then net[kind.deform].Intensity = power; net[kind.max] = reach end
         S.join, S.abort = nil, nil
     end
     -- Si se separan los portales, se descarga el mod o algo falla a medias, el poste vuelve a su sitio.
@@ -249,6 +278,8 @@ function J.unite(pc, kind, p, pick)
                 S.nextScan = 0
             end
             bring(kind, net, ghost, a, b)
+            local clear = try("uniones de más", J.unhook, kind, net, actor, base)
+            if clear == false then net[kind.max] = net[kind.min] else net[kind.max] = reach end
             toast(pc, sp and kind.done or "El juego no ha creado la unión")
         end
         -- Unos segundos más sujetando los arcos.
