@@ -141,6 +141,7 @@ local chassis = obj({ WheelColliders = { ForEach = function(_, f) for i, w in ip
 rover.GetComponentByClass = function() return chassis end
 local world = obj({ SpawnActor = function(_, class, p, r)
     local a = actor("spawn", p, r)
+    a.CameraComponent = {}
     if class.path then a.path = class.path; extras[#extras + 1] = a else spawned[#spawned + 1] = a end
     return a
 end })
@@ -961,17 +962,19 @@ do
     local seatRig, view, turns = actor("Camara del vagon", G.v(1e6, 900, 300)), nil, 0
     pc.SetViewTargetWithBlend = function(_, t, blend) view = { t, blend } end
     pcm.PendingViewTarget.Target = seatRig
+    seatRig.SetActorTickEnabled, seatRig.bAdoptTransitionSourceView = function(_, on) seatRig.on = on end, true
     local was, turn, hang = pawn.pos, pc.SetControlRotation, pawn.GetAttachParentActor
     pc.SetControlRotation = function() turns = turns + 1 end
     pawn.GetAttachParentActor = function() return car end
     local start_, pa_ = pawn.pos, nil
     for _, p in ipairs(require("state").portals) do if G.dist(start_, p.frame.O) < 5000 then pa_ = p end end
     late()
-    check(view and view[1] == rig and view[2] == 0 and not pcm.PendingViewTarget.Target, "primero cruza la cámara de a pie")
-    check(G.dist(pawn.pos, G.mapPoint(pa_.frame, pa_.other.frame, start_)) < 1 and G.toLocal(pa_.other.frame, rig.pos).X > 0 and G.dist(rig.pos, pa_.other.frame.O) < 1000, "el jugador y su cámara salen por el otro portal, sin volar de un planeta a otro")
-    seatRig.SetActorTickEnabled, seatRig.bAdoptTransitionSourceView = function() end, true
-    for i = 1, 40 do seatRig.pos = G.v(1e6 + math.max(0, 9e5 - i * 1e5), 900, 300); step(); if i == 9 then check(view[1] == rig or view[2] == 5, "mientras la del vagón se asienta no se enseña") end end
-    check(view[1] == seatRig and view[2] < 1, "y desde allí entra la del vagón")
+    local eye = view and view[1]
+    check(eye and eye ~= rig and eye ~= seatRig and view[2] == 0 and not pcm.PendingViewTarget.Target, "primero se ve desde la salida del portal")
+    check(G.dist(pawn.pos, G.mapPoint(pa_.frame, pa_.other.frame, start_)) < 1 and G.toLocal(pa_.other.frame, eye.pos).X > 0 and G.dist(eye.pos, pa_.other.frame.O) < 1000, "el jugador y la vista salen por el otro portal, sin volar de un planeta a otro")
+    for i = 1, 40 do seatRig.pos = G.v(1e6 + math.max(0, 9e5 - i * 1e5), 900, 300); step(); if i == 9 then check(seatRig.on and seatRig.bAdoptTransitionSourceView == false and view[2] == 5 and not pcm.PendingViewTarget.Target, "mientras la del vagón se asienta no se enseña") end end
+    check(view[1] == seatRig and view[2] < 1 and seatRig.bAdoptTransitionSourceView == true, "y desde allí entra la del vagón, heredando la vista")
+    step(80); check(eye.dead, "la auxiliar se retira")
     check(turns == 1, "la mirada cruza con él una sola vez")
     -- Sin cambio de cámara, el asiento tarda un poco en llevárselo: entonces gira.
     pawn.pos, pawn.GetAttachParentActor, turns = was, hang, 0

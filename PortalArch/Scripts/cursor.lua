@@ -66,38 +66,43 @@ function C.hit(q, from, dir, reach)
 end
 
 -- El juego lleva al asiento, desde donde estén, al jugador y a la cámara: irían volando de un planeta a
--- otro. El jugador cruza antes por el portal, como a pie, y la vista se queda a la salida, mirando cómo se
--- monta, hasta que la cámara del vehículo se asienta. Entonces se pasa a ella con suavidad.
-local SETTLED, NEAR, PATIENCE = 60, 4000, 2.5 -- cm por fotograma, cm al jugador, s
+-- otro. El jugador cruza antes por el portal, como a pie, y la cámara del vehículo, ya asentada, hereda la
+-- vista de una auxiliar puesta a la salida, mirando hacia donde se miraba: desde ahí se acerca como siempre.
 local function board(s, rig)
     local a, b, pc, pawn = s.p.frame, s.p.other.frame, s.pc, s.pc.Pawn
     lastP = nil
     E.place(pawn, G.mapPoint(a, b, loc(pawn)), G.mapRot(a, b, E.rotOf(pawn)))
     crossing.turnPlayer(pc, s.p, s.p.other)
-    E.place(s.rig, G.fromLocal(b, G.v(60, 0, 650)), G.mapRot(a, b, s.rot))
-    pc:SetViewTargetWithBlend(s.rig, 0, 0, 0, false)
+    local at, rot = G.fromLocal(b, G.v(60, 0, 650)), G.mapRot(a, b, s.rot)
+    local eye = E.spawn(pc:GetWorld(), "/Script/Engine.CameraActor", at, rot)
+    eye.CameraComponent.bConstrainAspectRatio = false
+    eye.CameraComponent.FieldOfView = s.pcm.CameraCachePrivate.POV.FOV
+    pc:SetViewTargetWithBlend(eye, 0, 0, 0, false)
     rig:SetActorTickEnabled(false) -- que no coja impulso para volar de planeta a planeta
-    local adopt, since, last, calm = rig.bAdoptTransitionSourceView, os.clock(), nil, 0
-    rig.bAdoptTransitionSourceView = false -- de serie empieza donde estaba la anterior
+    local adopt = rig.bAdoptTransitionSourceView
     local function riding() return ok(pc) and ok(rig) and ok(pc.Pawn) and ok(pc.Pawn:GetAttachParentActor()) end
-    local function finish(blend)
-        if riding() then pc:SetViewTargetWithBlend(rig, blend, 0, 0, false) end
-        E.after(1, function() if ok(rig) then rig.bAdoptTransitionSourceView = adopt end end)
-    end
-    local function watch()
-        if not riding() then return finish(0) end
-        local at = loc(rig)
-        calm = last and G.dist(at, last) < SETTLED and G.dist(at, loc(pc.Pawn)) < NEAR and calm + 1 or 0
-        last = at
-        if calm >= 3 or os.clock() - since > PATIENCE then return finish(0.4) end
-        E.after(0, watch)
+    local function finish()
+        if ok(rig) then rig:SetActorTickEnabled(true); rig.bAdoptTransitionSourceView = adopt end
+        if riding() then pc:SetViewTargetWithBlend(rig, 0.6, 1, 0, false)
+        elseif ok(pc) and ok(eye) and same(s.pcm.ViewTarget.Target, eye) and ok(s.rig) then pc:SetViewTargetWithBlend(s.rig, 0, 0, 0, false) end
+        E.after(1, function() E.destroy({ eye }) end)
     end
     E.after(0.05, function()
-        if ok(rig) then rig:SetActorTickEnabled(true) end
-        if not riding() then return finish(0) end
-        -- En marcha, pero sin enseñarla todavía.
+        if not riding() then return finish() end
+        -- Primero se coloca de golpe junto al jugador, sin enseñarla: así olvida de dónde venía.
+        rig:SetActorTickEnabled(true)
+        rig.bAdoptTransitionSourceView = false
         pc:SetViewTargetWithBlend(rig, 5, 0, 0, false)
         s.pcm.PendingViewTarget.Target = nil
+        local since, last, calm = os.clock(), nil, 0 -- s, cm por fotograma, cm al jugador
+        local function watch()
+            if not riding() then return finish() end
+            local spot = loc(rig)
+            calm = last and G.dist(spot, last) < 100 and G.dist(spot, loc(pc.Pawn)) < 4000 and calm + 1 or 0
+            last = spot
+            if calm >= 4 or os.clock() - since > 0.8 then return finish() end
+            E.after(0, watch)
+        end
         watch()
     end)
     log("cursor: el jugador se monta al otro lado")
