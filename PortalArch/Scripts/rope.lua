@@ -20,7 +20,19 @@ end
 
 function R.moved(a, b) return G.dist(a.s, b.s) > 2 or G.dist(a.e, b.e) > 2 end
 
--- «style»: mesh, mat, axis, scale {X, Y} y unit (largo de cada trozo; nil = uno solo por lado).
+-- Una malla puede llevar varios materiales: en el cable eléctrico, la energía va en el segundo.
+function R.copy(c, from)
+    for i = 0, from:GetNumMaterials() - 1 do
+        local want, have = from:GetMaterial(i), c:GetMaterial(i)
+        if E.ok(want) and not (E.ok(have) and have:GetAddress() == want:GetAddress()) then c:SetMaterial(i, want) end
+    end
+end
+
+function R.dress(r, from)
+    for _, c in ipairs(r.comps) do if E.ok(c) then R.copy(c, from) end end
+end
+
+-- «style»: mesh, mat o from (malla de la que copiarlos), axis, scale {X, Y} y unit (largo de cada trozo; nil = uno solo por lado).
 function R.draw(world, p, w, style)
     local out = { pieces = {}, comps = {}, w = w }
     for i, h in ipairs(C.halves(p, w, FLAT) or {}) do
@@ -33,7 +45,7 @@ function R.draw(world, p, w, style)
             q.up, q.r0, q.r1 = h.up, 0, 0
             out.comps[#out.comps + 1] = C.mesh(a, q, style.axis, function(c)
                 c:SetStaticMesh(style.mesh)
-                c:SetMaterial(0, style.mat)
+                if style.from then R.copy(c, style.from) else for m = 0, math.max(1, c:GetNumMaterials() or 1) - 1 do c:SetMaterial(m, style.mat) end end
                 c:SetStartScale(style.scale, false)
                 c:SetEndScale(style.scale, false)
             end)

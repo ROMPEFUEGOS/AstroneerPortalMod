@@ -61,7 +61,8 @@ local function ownReport()
     for _, e in pairs(S.arms) do
         for _, z in ipairs(e.zones) do log("brazo %s: zona de %s %s", E.name(e.crane), z.what, z.on and "al otro lado" or "en su sitio") end
     end
-    log("vagones: %d avisos tardíos", require("trains").late)
+    log("%d fotogramas con aviso tardío", require("late").count)
+    log("cursor al otro lado del portal: %s", require("cursor").report())
     for key, n in pairs(E.errors) do log("error repetido %d veces: %s", n, key) end
 end
 

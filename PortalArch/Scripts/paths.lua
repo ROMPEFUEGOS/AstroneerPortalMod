@@ -4,6 +4,7 @@
 local K = require("kinds")
 local C = require("curves")
 local trains = require("trains")
+local late = require("late")
 local G = require("geom")
 local S = require("state")
 local E = require("engine")
@@ -224,7 +225,7 @@ function P.tick(pc)
             for _, c in ipairs(r.aprons) do if ok(c) then c:SetCollisionEnabled(on and 3 or 0) end end
         end
     end
-    if busy then trains.later(pc:GetWorld(), function() settle(pc) end) end
+    if busy then late.run(pc:GetWorld(), function() settle(pc) end) end
 end
 
 return P

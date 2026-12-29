@@ -35,6 +35,9 @@ local function actor(name, pos, rot)
         CreateDynamicMaterialInstance = function() return obj({ SetVectorParameterValue = function(_, k, v) if k == "HologramColorFill" then calls.tint = v.R end end }) end,
         K2_GetComponentLocation = function() return a.pos end, GetEndPosition = function() return G.v(0, 0, 0) end, IsVisible = function() return true end, SetActivated = function(_, on) calls.anchor = on end, IsAnchored = 1 })
         c.SetCollisionEnabled = function(_, v) c.collision = v end
+        c.mats = {}
+        c.SetMaterial = function(_, i, m) c.mats[i] = m end
+        c.GetMaterial = function(_, i) return c.mats[i] end
         c.SetVisibility = function(_, v) c.shown = v end
         c.SetStartAndEnd = function(_, s, st, e, et) c.s, c.st, c.e, c.et = s, st, e, et end
         a.parts[#a.parts + 1] = c
@@ -373,7 +376,7 @@ local function native_(x) car.pos, tail.pos = G.v(x, 0, 0), G.v(x + 300, 0, 0) e
 clock = clock + 3; step() -- vuelve a buscar vagones
 native_(-20)
 local timer = calls.timer
-check(timer and timer.name == "ForceNetUpdate" and not timer.loop, "pide un aviso para el mismo frame")
+check(timer and timer.name == "ForceNetUpdate" and timer.loop, "pide un aviso para el mismo frame")
 hooks.ForceNetUpdate({ get = function() return car end })
 check(car.pos.X == -20, "el aviso de otro objeto no cuenta")
 hooks.ForceNetUpdate({ get = function() return timer.who end })
@@ -535,7 +538,8 @@ end
 local ends = { actor("PlataformaA", G.v(600, 0, 100)), actor("PlataformaB", G.v(1e6, 500, 100)) }
 local plugA, plugB = socket(ends[1], "Salida"), socket(ends[2], "Entrada")
 local function wireMesh()
-    local c = obj({ vis = true, StaticMesh = obj(), GetForwardAxis = function() return 0 end, GetStartScale = function() return { X = 1, Y = 1 } end, GetMaterial = function() return obj() end })
+    local c = obj({ vis = true, StaticMesh = obj(), GetForwardAxis = function() return 0 end, GetNumMaterials = function() return 2 end, GetStartScale = function() return { X = 1, Y = 1 } end, mats = { [0] = obj(), obj() } })
+    c.GetMaterial = function(_, i) return c.mats[i] end
     c.IsVisible = function() return c.vis end
     c.SetVisibility = function(_, v) c.vis = v end
     return c
@@ -608,6 +612,10 @@ clock = clock + 1.1; step(2)
 local put = wires[#wires]
 check(put.BreakDistance > 1e6 and spawned[before + 1].dead and not put.SplineMeshComponent.vis, "no se corta, sin guía y sin la malla recta del juego")
 check(#spawned == before + 4, "dos trozos de cable, hay " .. #spawned - before)
+local lit = spawned[before + 3].parts[1]
+check(lit.mats[1] == put.SplineMeshComponent.mats[1], "la capa de la energía también se copia")
+put.SplineMeshComponent.mats[1] = obj(); clock = clock + 1.1; step(2)
+check(lit.mats[1] == put.SplineMeshComponent.mats[1], "y sigue a la del juego cuando cambia")
 local function stored() for _, t in pairs(disk) do if t:match("cables=") then return true end end return false end
 check(stored(), "el cable queda guardado")
 hooks.OnNavigateRightBP({ get = function() return panel end })
@@ -745,6 +753,58 @@ check(#ST.loose == 1, "solo sigue al que se mueve")
 ball.pos = G.v(-15, 0, 100); step()
 check(G.dist(ball.pos, G.v(1e6, 15, 100)) < 1e-3, "la pelota cruza")
 statics.SphereOverlapActors = nil; clock = clock + 1; step()
+
+-- El cursor pasa por el portal: durante el cálculo del juego la cámara está a la salida y luego vuelve.
+do
+    local rig, tool = actor("Brazo de camara", G.v(0, 0, 0)), obj({ MaxDistance = 1500, SmallItemMaxDistance = 1200, MaxInteractionWidgetDistance = 900, ToolActive = false })
+    local pcm, comp = pc.PlayerCameraManager, pc.GetComponentByClass
+    pcm.ViewTarget, pcm.PendingViewTarget = { Target = rig }, {}
+    local pov = { Location = G.v(800, 0, 250), Rotation = { Pitch = -10, Yaw = 180, Roll = 0 } }
+    pcm.CameraCachePrivate = { POV = pov }
+    pc.GetComponentByClass = function() return tool end
+    pc.GrabbedCable, pc.CachedMoveDirection, pc.CurrentCursorHit = false, G.v(0, 0, 0), { ImpactPoint = G.v(0, 0, 0) }
+    local ground, block = G.v(1e6, 400, 0), false
+    statics.LineTraceSingle = function(_, _, from, to, _, _, _, _, hit)
+        if from.X < 5e5 then hit.ImpactPoint = to; return block end
+        if G.dist(from, ground) > G.dist(from, to) then return false end
+        hit.ImpactPoint = ground
+        return true
+    end
+    local function late() hooks.ForceNetUpdate({ get = function() return calls.timer.who end }) end
+    pawn.pos = G.v(500, 0, 50); looking = G.v(-400, 0, 0)
+    local item = actor("EnLaMano2", G.v(-100, 0, 100)); item.ToolMoveTier = 1
+    pawn.HeldItem = item
+    clock = clock + 3; step()
+    check(pov.Location.X == 800, "sin avisos tardíos no toca la cámara")
+    late(); step()
+    local yaw = pov.Rotation.Yaw % 360
+    check(pov.Location.X > 9e5 and math.abs(pov.Location.Y - 1) < 1 and math.abs(yaw - 90) < 1e-3, "la cámara sale por el otro portal mirando hacia fuera")
+    check(pcm.PendingViewTarget.Target == rig and tool.MaxDistance > 9e5 and tool.MaxDistance < 1.1e6, "el alcance llega justo hasta allí")
+    check(item.pos.X > 9e5, "lo que lleva en la mano pasa con el cursor")
+    late()
+    check(pov.Location.X == 800 and pov.Rotation.Yaw == 180 and tool.MaxDistance == 1500 and tool.SmallItemMaxDistance == 1200 and not pcm.PendingViewTarget.Target, "antes de dibujar todo vuelve a su sitio")
+    local moves, put_ = 0, item.K2_SetActorLocationAndRotation
+    item.K2_SetActorLocationAndRotation = function(...) moves = moves + 1; put_(...) end
+    clock = clock + 1; step(); late(); check(item.pos.X > 9e5 and moves == 0, "sigue al otro lado mientras se apunta por el portal, sin ir y venir")
+    looking = G.v(500, 3000, 0); step(); late()
+    check(item.pos.X < 5e5, "al apartar el cursor vuelve a este lado")
+    looking = G.v(-400, 0, 0)
+    local function untouched(what) step(); check(pov.Location.X == 800 and tool.MaxDistance == 1500, what); late() end
+    step(); late()
+    pc.CachedMoveDirection = G.v(1, 0, 0); untouched("andando no se toca la cámara"); pc.CachedMoveDirection = G.v(0, 0, 0)
+    tool.ToolActive = obj(); untouched("con la herramienta de terreno tampoco"); tool.ToolActive = false
+    pc.GrabbedCable = obj(); untouched("ni con un cable, que ya tiene su guía"); pc.GrabbedCable = false
+    block = true; untouched("si hay algo delante del portal, manda eso"); block = false
+    ground = G.v(1e6, 1800, 0); untouched("más allá del alcance normal no llega"); ground = G.v(1e6, 400, 0)
+    pcm.PendingViewTarget.Target = obj(); untouched("en un cambio de cámara no se mete"); pcm.PendingViewTarget.Target = nil
+    late(); step(); late(); step()
+    check(tool.MaxDistance > 9e5, "vuelve a activarse")
+    pov.Location = G.v(810, 0, 250); looking = G.v(500, 3000, 0); step()
+    check(tool.MaxDistance == 1500 and pov.Location.X == 810, "si faltó el aviso, se repara sin pisar la cámara nueva")
+    looking = G.v(-400, 0, 0); step(); late(); step(); step()
+    check(tool.MaxDistance == 1500, "tras un fotograma sin aviso, espera a que vuelva a llegar")
+    pawn.HeldItem, pc.GetComponentByClass, statics.LineTraceSingle = nil, comp, nil
+end
 
 -- Repetidor de proximidad: repite la búsqueda al otro lado una sola vez y recoge su esfera.
 local rep = actor("Repetidor", G.v(300, 0, 50))

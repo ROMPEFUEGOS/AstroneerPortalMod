@@ -5,6 +5,7 @@
 -- distancia según su BreakDistance: se amplía solo en los que cruzan, y aquí se vigila el largo.
 -- Los cables que tiran de los objetos (enganche de vehículos, cabrestante) no se admiten.
 local rope = require("rope")
+local cursor = require("cursor")
 local channel = require("channel")
 local G = require("geom")
 local S = require("state")
@@ -111,32 +112,10 @@ local function actuatorsNear(q, x)
     return out
 end
 
--- Rayo del cursor, tal como lo calcula el juego. El enchufe no sirve para apuntar: se dibuja casi un metro
--- por encima y no pasa del largo del cable.
-local function cursor(pc)
-    local o, d = {}, {}
-    if not pc:GetCursorVector(o, d) or not o.X or not d.X then return nil end
-    o, d = vec(o), vec(d)
-    local n = G.len(d)
-    if n < 1e-3 then return nil end
-    return o, G.mul(d, 1 / n)
-end
-
 -- Dónde da el cursor al otro lado del portal, si pasa por el hueco.
 local function beyond(p, eye, ray, reach)
-    local a, b = p.frame, p.other.frame
-    local e, f = G.toLocal(a, eye), G.toLocal(a, G.add(eye, G.mul(ray, 100)))
-    local dx = f.X - e.X
-    if e.X <= 0 or dx >= 0 then return nil end
-    local k = e.X / -dx
-    local cut = G.v(0, e.Y + (f.Y - e.Y) * k, e.Z + (f.Z - e.Z) * k)
-    if not G.inWindow(cut, a.S, S.win) then return nil end
-    local from, dir = G.mapPoint(a, b, G.fromLocal(a, cut)), G.mapDir(a, b, ray)
-    local none, hit = { R = 0, G = 0, B = 0, A = 0 }, {}
-    local q = p.other
-    if static("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(q.arch, from, G.add(from, G.mul(dir, reach)), 0, false, { q.arch, q.back, q.quad }, 0, hit, true, none, none, 0) then
-        return vec(hit.ImpactPoint)
-    end
+    local cut, from, dir = cursor.through(p, eye, ray)
+    return cut and cursor.hit(p.other, from, dir, reach)
 end
 
 -- La toma a la que se apunta: la más cercana a donde da el cursor al otro lado o, si no da en nada, la
@@ -168,7 +147,7 @@ local function styleOf(c, mat)
     local sp, seg = c.SplineMeshComponent, c.SegmentComponent
     if ok(sp) and ok(sp.StaticMesh) then
         local k = sp:GetStartScale()
-        return { mesh = sp.StaticMesh, mat = mat or sp:GetMaterial(0), axis = sp:GetForwardAxis(), scale = { X = k.X, Y = k.Y } }
+        return { mesh = sp.StaticMesh, mat = mat, from = not mat and sp or nil, axis = sp:GetForwardAxis(), scale = { X = k.X, Y = k.Y } }
     end
     if ok(seg) and ok(seg.StaticMesh) then
         return { mesh = seg.StaticMesh, mat = mat or seg:GetMaterial(0), axis = rope.HOSE_AXIS, unit = 200 * c.SegmentScale, scale = { X = c.SegmentScale, Y = c.SegmentScale } }
@@ -308,7 +287,7 @@ local function redraw(world, t, w)
     E.destroy(t.pieces)
     local style = t.style or styleOf(t.conn)
     local d = style and rope.draw(world, t.near, w, style) or { pieces = {}, comps = {} }
-    t.pieces, t.comps, t.w, t.mat = d.pieces, d.comps, w, style and style.mat
+    t.pieces, t.comps, t.w = d.pieces, d.comps, w
 end
 
 local function hideNative(t)
@@ -332,7 +311,7 @@ local function syncPower(world)
                     t.native, t.native2 = t.conn.SplineMeshComponent, t.conn.SegmentComponent
                     redraw(world, t, w)
                     hideNative(t)
-                    if ok(t.native) then rope.paint(t, t.native:GetMaterial(0)) end
+                    if ok(t.native) then rope.dress(t, t.native) end
                 end
             end
         end
@@ -462,7 +441,7 @@ local function follow(pc, now)
                 if x.count ~= #spots[p] then x.count = #spots[p]; log("  tomas posibles al otro lado de %s: %d", name(p.arch), #spots[p]) end
             end
         end
-        local eye, ray = cursor(pc)
+        local eye, ray = cursor.ray(pc)
         local pick
         x.long = false
         for _, p in ipairs(eye and x.near or {}) do

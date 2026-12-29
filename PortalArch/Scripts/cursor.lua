@@ -1,0 +1,153 @@
+-- El cursor del juego atraviesa el portal: señalar, coger, colocar y pulsar al otro lado con las
+-- funciones del propio juego, sin programar cada objeto.
+-- El juego saca un rayo de la cámara cada fotograma y mide el alcance desde el personaje. Si el cursor
+-- pasa por el hueco, mientras el juego calcula se le pone la cámara justo a la salida del otro portal y se
+-- amplía el alcance hasta donde da el rayo; antes de dibujar se deja todo como estaba.
+local crossing = require("crossing")
+local late = require("late")
+local G = require("geom")
+local S = require("state")
+local E = require("engine")
+local ok, try, log, vec, loc, static = E.ok, E.try, E.log, E.vec, E.loc, E.static
+local C = {}
+local NONE = { R = 0, G = 0, B = 0, A = 0 }
+local MARGIN = 500
+local saved        -- lo que hay que devolver
+local fired = false -- ¿llegó el aviso tardío del fotograma anterior? Sin él no se podría devolver la cámara
+local check        -- dónde tiene que haber dado el juego en el fotograma anterior
+local good, bad = 0, 0
+
+function C.report() return ("%d fotogramas bien, %d mal"):format(good, bad) end
+
+-- Rayo del cursor, tal como lo calcula el juego.
+function C.ray(pc)
+    local o, d = {}, {}
+    if not pc:GetCursorVector(o, d) or not o.X or not d.X then return nil end
+    o, d = vec(o), vec(d)
+    local n = G.len(d)
+    if n < 1e-3 then return nil end
+    return o, G.mul(d, 1 / n)
+end
+
+-- Por dónde cruza el rayo el hueco de p (en el mundo), y el rayo que sale por el otro portal.
+function C.through(p, eye, ray)
+    local a, b = p.frame, p.other.frame
+    local e, f = G.toLocal(a, eye), G.toLocal(a, G.add(eye, G.mul(ray, 100)))
+    local dx = f.X - e.X
+    if e.X <= 0 or dx >= 0 then return nil end
+    local k = e.X / -dx
+    local cut = G.v(0, e.Y + (f.Y - e.Y) * k, e.Z + (f.Z - e.Z) * k)
+    if not G.inWindow(cut, a.S, S.win) then return nil end
+    cut = G.fromLocal(a, cut)
+    local dir = G.mapDir(a, b, ray)
+    return cut, G.add(G.mapPoint(a, b, cut), dir), dir
+end
+
+local function trace(world, from, to, ignore)
+    local hit = {}
+    if static("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(world, from, to, 0, false, ignore, 0, hit, true, NONE, NONE, 0) then
+        return vec(hit.ImpactPoint)
+    end
+end
+
+-- Dónde da al otro lado un rayo que sale por el portal q.
+function C.hit(q, from, dir, reach)
+    return trace(q.arch, from, G.add(from, G.mul(dir, reach)), { q.arch, q.back, q.quad })
+end
+
+-- Devuelve la cámara y el alcance. «inTime» es falso si ya se ha dibujado: la cámara es otra.
+local function restore(inTime)
+    local s = saved
+    saved = nil
+    if not s then return end
+    if ok(s.tool) then s.tool.MaxDistance, s.tool.SmallItemMaxDistance, s.tool.MaxInteractionWidgetDistance = s.max, s.small, s.widget end
+    if not ok(s.pcm) then return end
+    s.pcm.PendingViewTarget.Target = nil
+    if inTime then
+        local v = s.pcm.CameraCachePrivate.POV
+        v.Location.X, v.Location.Y, v.Location.Z = s.at.X, s.at.Y, s.at.Z
+        v.Rotation.Pitch, v.Rotation.Yaw, v.Rotation.Roll = s.rot.Pitch, s.rot.Yaw, s.rot.Roll
+    end
+end
+
+local function shift(pc, tool, p, from, hit)
+    local pcm = pc.PlayerCameraManager
+    if ok(pcm.PendingViewTarget.Target) or not ok(pcm.ViewTarget.Target) then return false end -- cambiando de cámara
+    local v = pcm.CameraCachePrivate.POV
+    local r = v.Rotation
+    local rot = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll }
+    saved = { pcm = pcm, tool = tool, at = vec(v.Location), rot = rot, max = tool.MaxDistance, small = tool.SmallItemMaxDistance, widget = tool.MaxInteractionWidgetDistance }
+    local to = G.mapRot(p.frame, p.other.frame, rot)
+    v.Location.X, v.Location.Y, v.Location.Z = from.X, from.Y, from.Z
+    v.Rotation.Pitch, v.Rotation.Yaw, v.Rotation.Roll = to.Pitch, to.Yaw, to.Roll
+    -- Con un destino pendiente el juego usa esa cámara y no la del brazo; es la misma, así que no cambia de plano.
+    pcm.PendingViewTarget.Target = pcm.ViewTarget.Target
+    local far = G.dist(loc(pc.Pawn), hit) + MARGIN
+    tool.MaxDistance, tool.SmallItemMaxDistance, tool.MaxInteractionWidgetDistance = far, far, far
+    return true
+end
+
+-- La dirección al caminar sale de la misma cámara: andando no se puede tocar.
+local function walking(pc)
+    local m = pc.CachedMoveDirection
+    return m and m.X and G.len(vec(m)) > 0.01
+end
+
+-- Portal por el que pasa el cursor, si al otro lado hay algo al alcance.
+local function aim(pc, tool)
+    local pawn = pc.Pawn
+    local eye, ray = C.ray(pc)
+    if not eye then return end
+    local item = pawn.HeldItem
+    local reach = ok(item) and item.ToolMoveTier == 0 and tool.SmallItemMaxDistance or tool.MaxDistance
+    for _, p in ipairs(S.portals) do
+        local cut, from, dir
+        if p.ready and not p.loose and not p.other.loose then cut, from, dir = C.through(p, eye, ray) end
+        if cut then
+            local left = reach - G.dist(loc(pawn), cut)
+            local ignore = { p.arch, p.back, p.quad, pawn }
+            if ok(item) then ignore[#ignore + 1] = item end
+            if left > 0 and not trace(p.arch, eye, cut, ignore) then
+                local hit = C.hit(p.other, from, dir, left)
+                if hit then return p, from, hit end
+            end
+            return
+        end
+    end
+end
+
+-- ¿Ha seguido el juego el rayo? Solo se sabe en la partida: queda apuntado la primera vez.
+local function verify(pc)
+    if not check then return end
+    local h = pc.CurrentCursorHit
+    local right = h and h.ImpactPoint and h.ImpactPoint.X and G.dist(vec(h.ImpactPoint), check) < 1000
+    check = nil
+    if right then good = good + 1 else bad = bad + 1 end
+    if right and good == 1 then log("cursor: el juego ya señala al otro lado del portal") end
+    if not right and bad == 60 and good == 0 then log("cursor: el juego no sigue el rayo al otro lado") end
+end
+
+function C.drop() restore(false); check, S.through = nil, nil end
+
+-- Lo último del bucle: a partir de aquí la cámara del juego puede no ser la que se ve.
+function C.tick(pc)
+    restore(false)
+    try("comprobar cursor", verify, pc)
+    local was, ready = S.through, fired
+    S.through, fired = nil, false
+    local pawn = pc.Pawn
+    local tool = S.cfg.cursor ~= false and not S.join and not ok(pawn:GetAttachParentActor()) and pc:GetComponentByClass(static("/Script/Astro.MultiTool"))
+    if ok(tool) and not ok(tool.ToolActive) and not ok(pc.GrabbedCable) and not walking(pc) then
+        local p, from, hit = aim(pc, tool)
+        if p then
+            late.run(pc:GetWorld(), function() fired = true; restore(true) end)
+            if ready and shift(pc, tool, p, from, hit) then
+                S.through, check = p, hit
+                crossing.bring(pawn.HeldItem, p, p.other, hit)
+            end
+        end
+    end
+    if was and was ~= S.through and ok(was.arch) and ok(was.other.arch) then crossing.bring(pawn.HeldItem, was.other, was, loc(pawn)) end
+end
+
+return C

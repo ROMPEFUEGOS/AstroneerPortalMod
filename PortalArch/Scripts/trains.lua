@@ -7,8 +7,8 @@ local crossing = require("crossing")
 local G = require("geom")
 local S = require("state")
 local E = require("engine")
-local ok, same, try, log, vec, loc, rotOf, static, place, spawn, name = E.ok, E.same, E.try, E.log, E.vec, E.loc, E.rotOf, E.static, E.place, E.spawn, E.name
-local T = { frame = 0, late = 0 } -- fotograma, y veces que ha llegado el aviso tardío (para F9)
+local ok, same, try, log, vec, loc, rotOf, static, place, name = E.ok, E.same, E.try, E.log, E.vec, E.loc, E.rotOf, E.static, E.place, E.name
+local T = { frame = 0 }
 local STEPS = 24
 local JUMP = 300     -- cm de golpe que un vagón parado no puede recorrer
 local STILL = 0.5    -- segundos quieto para darlo por parado
@@ -148,27 +148,6 @@ function T.lead(pc, on)
         if d > bd and hangsFrom(pc.Pawn, { [c:GetAddress()] = true }) then best, bd = c, d end
     end
     return best or head
-end
-
-local hooked, late
--- Pide un aviso para este mismo fotograma, cuando el juego ya haya movido los vagones.
-function T.later(world, fn)
-    late = fn
-    if not hooked then
-        hooked = true
-        try("aviso tardío", RegisterHook, "/Script/Engine.Actor:ForceNetUpdate", function(self)
-            if late and same(self:get(), S.ticker) then
-                T.late = T.late + 1
-                local f = late
-                late = nil
-                try("vagones", f)
-            end
-        end)
-    end
-    if not ok(S.ticker) then
-        S.ticker = spawn(world, "/Script/Engine.StaticMeshActor", S.portals[1].frame.O, { Pitch = 0, Yaw = 0, Roll = 0 })
-    end
-    static("/Script/Engine.Default__KismetSystemLibrary"):K2_SetTimer(S.ticker, "ForceNetUpdate", 0.0001, false, 0, 0)
 end
 
 return T

@@ -16,6 +16,8 @@ local cables = require("cables")
 local arms = require("arms")
 local repeaters = require("repeaters")
 local loose = require("loose")
+local cursor = require("cursor")
+local late = require("late")
 local panel = require("panel")
 local view = require("view")
 local scan = require("scan")
@@ -49,6 +51,7 @@ end
 
 local function tick()
     E.runLater()
+    late.begin()
     if S.join and not try("unir", function() S.join(); return true end) and S.abort then try("cortar unión", S.abort) end
     local pc = player()
     if not pc or not ok(pc.Pawn) then return end
@@ -72,6 +75,7 @@ local function tick()
     try("repetidores", repeaters.tick, pc)
     for _, p in ipairs(S.portals) do portal.solid(p, not p.open and not p.loose and not S.join) end
     try("vista", view.tick, pc, vec(pc.PlayerCameraManager:GetCameraLocation()))
+    try("cursor", cursor.tick, pc)
 end
 
 ---------------------------------------------------------------- teclas

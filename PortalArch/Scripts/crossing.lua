@@ -192,9 +192,16 @@ end
 
 -- Lo que se lleva en la mano no puede estar al otro lado del portal: si el juego lo deja allí, se trae.
 local nextHand = 0
+-- Lo que se lleva en la mano pasa de «from» a «to» si así queda más cerca de «near».
+function X.bring(item, from, to, near)
+    if not ok(item) or ok(item:GetAttachParentActor()) then return end
+    local at = loc(item)
+    if G.dist(G.mapPoint(from.frame, to.frame, at), near) < G.dist(at, near) then carry(item, from, to, {}, 0) end
+end
+
 local function fetchHeld(pawn)
     local item = pawn.HeldItem
-    if os.clock() < nextHand or not ok(item) or ok(item:GetAttachParentActor()) then return end
+    if S.through or os.clock() < nextHand or not ok(item) or ok(item:GetAttachParentActor()) then return end
     local me, it = loc(pawn), loc(item)
     if G.dist(me, it) < 5000 then return end
     for _, p in ipairs(S.portals) do
