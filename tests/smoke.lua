@@ -806,6 +806,22 @@ do
     pawn.HeldItem, pc.GetComponentByClass, statics.LineTraceSingle = nil, comp, nil
 end
 
+-- Modo de pruebas: apagado no ejecuta nada; encendido, una vez por cambio.
+do
+    local st, dev = require("state"), require("dev")
+    local read, wr, text, runs, out = st.readFile, st.writeFile, "RUNS = (RUNS or 0) + 1; return 'hola'", 0, nil
+    st.readFile = function(n) if n == "dev.lua" then return text end return read(n) end
+    st.writeFile = function(n, t) if n == "dev.out" then out = t; return true end return wr(n, t) end
+    clock = clock + 1; dev.tick(pc)
+    check(RUNS == nil and out == nil, "apagado de serie")
+    st.cfg.dev = true
+    clock = clock + 1; dev.tick(pc); clock = clock + 1; dev.tick(pc)
+    check(RUNS == 1 and out:match("^hola\n%-%-fin"), "se ejecuta una vez")
+    text = "error('x')"; clock = clock + 1; dev.tick(pc)
+    check(out:match("^ERROR"), "un fallo se devuelve, no rompe el mod")
+    st.cfg.dev, st.readFile, st.writeFile, RUNS = false, read, wr, nil
+end
+
 -- Repetidor de proximidad: repite la búsqueda al otro lado una sola vez y recoge su esfera.
 local rep = actor("Repetidor", G.v(300, 0, 50))
 local ball_ = zone(rep.pos); ball_.GetScaledSphereRadius = function() return 600 end

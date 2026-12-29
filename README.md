@@ -70,7 +70,7 @@ Sin comprobar en el juego (solo en la simulación de `tests/smoke.lua` o ni eso)
 - Guía de vías, unión rápida y orientación del vagón entre planetas.
 - Andamios, anclajes, cables eléctricos y de automatización, y sus bloqueos.
 - Trenes de varios vagones, tractor con remolques, brazo automático y repetidor de proximidad a través del portal.
-- El cursor a través del portal: coger, colocar y pulsar.
+- El cursor a través del portal: coger, colocar y pulsar. Probado el 29/12/2026: no funciona todavía.
 - El color de la energía en el cable eléctrico partido.
 - Cruce de raíles junto a un portal.
 - Reparación de un poste si la partida se guarda a media unión (`moves.lua`).

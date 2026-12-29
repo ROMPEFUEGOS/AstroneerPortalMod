@@ -17,7 +17,13 @@ local fired = false -- ¿llegó el aviso tardío del fotograma anterior? Sin él
 local check        -- dónde tiene que haber dado el juego en el fotograma anterior
 local good, bad = 0, 0
 
-function C.report() return ("%d fotogramas bien, %d mal"):format(good, bad) end
+-- Por qué no pasa: se apunta solo cuando cambia, o el registro se llenaría.
+local why
+local function because(text)
+    if text ~= why then why = text; log("cursor: %s", text) end
+end
+
+function C.report() return ("%d fotogramas bien, %d mal; %s"):format(good, bad, why or "sin usar") end
 
 -- Rayo del cursor, tal como lo calcula el juego.
 function C.ray(pc)
@@ -107,11 +113,11 @@ local function aim(pc, tool)
             local left = reach - G.dist(loc(pawn), cut)
             local ignore = { p.arch, p.back, p.quad, pawn }
             if ok(item) then ignore[#ignore + 1] = item end
-            if left > 0 and not trace(p.arch, eye, cut, ignore) then
-                local hit = C.hit(p.other, from, dir, left)
-                if hit then return p, from, hit end
-            end
-            return
+            if left <= 0 then return because("portal fuera de alcance") end
+            if trace(p.arch, eye, cut, ignore) then return because("hay algo delante del portal") end
+            local hit = C.hit(p.other, from, dir, left)
+            if not hit then return because("nada al alcance al otro lado") end
+            return p, from, hit
         end
     end
 end
@@ -137,9 +143,11 @@ function C.tick(pc)
     S.through, fired = nil, false
     local pawn = pc.Pawn
     local tool = S.cfg.cursor ~= false and not S.join and not ok(pawn:GetAttachParentActor()) and pc:GetComponentByClass(static("/Script/Astro.MultiTool"))
-    if ok(tool) and not ok(tool.ToolActive) and not ok(pc.GrabbedCable) and not walking(pc) then
+    local stop = not ok(tool) and "sin multiherramienta" or ok(tool.ToolActive) and "herramienta en la mano" or ok(pc.GrabbedCable) and "cable en la mano" or walking(pc) and "andando"
+    if stop then because(stop) else
         local p, from, hit = aim(pc, tool)
         if p then
+            because(ready and "pasa al otro lado" or "esperando el aviso tardío")
             late.run(pc:GetWorld(), function() fired = true; restore(true) end)
             if ready and shift(pc, tool, p, from, hit) then
                 S.through, check = p, hit

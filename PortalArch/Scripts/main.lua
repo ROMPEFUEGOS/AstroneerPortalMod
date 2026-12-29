@@ -22,6 +22,7 @@ local panel = require("panel")
 local view = require("view")
 local scan = require("scan")
 local diagnose = require("diagnose")
+local dev = require("dev")
 local ok, try, log, vec, loc, toast = E.ok, E.try, E.log, E.vec, E.loc, E.toast
 local cfg = S.cfg
 local REACH = 2500 -- distancia a la que las teclas encuentran un portal
@@ -59,6 +60,7 @@ local function tick()
         scan.scan(pc:GetWorld())
         S.pc, S.nextScan = pc, os.clock() + 2
     end
+    try("pruebas", dev.tick, pc)
     if #S.portals == 0 then return end
     for _, p in ipairs(S.portals) do
         if not ok(p.arch) then S.nextScan = 0; return end

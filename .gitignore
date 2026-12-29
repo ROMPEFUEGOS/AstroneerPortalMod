@@ -8,3 +8,7 @@ links.lua.bak
 dist/
 
 __pycache__/
+
+# Modo de pruebas
+PortalArch/dev.lua
+PortalArch/dev.out

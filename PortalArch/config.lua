@@ -19,6 +19,8 @@ return {
     loadFarTerrain = true,   -- fija el terreno del otro lado al acercarte
     requireTerrain = true,   -- no deja cruzar hasta que haya suelo al otro lado
 
+    dev = false,             -- modo de pruebas: ejecuta dev.lua cada vez que cambia
+
     baseColor = { R = 0.25, G = 0.05, B = 0.9, A = 1 },
     edgeColor = { R = 0.8, G = 0.3, B = 1.0, A = 1 },
     backColor = { R = 0.02, G = 0.02, B = 0.05, A = 1 },
