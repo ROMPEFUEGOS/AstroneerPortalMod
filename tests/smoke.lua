@@ -54,6 +54,7 @@ local function actor(name, pos, rot)
     a.widget = obj({ DensityValueText = obj(), DensityMetricText = obj() })
     a.PrimaryScreen = obj({ GetUserWidgetObject = function() return a.widget end })
     a.CaptureComponent2D = obj({ CustomProjectionMatrix = { XPlane = {}, YPlane = {}, ZPlane = {}, WPlane = {} },
+        PostProcessSettings = setmetatable({}, { __index = function(t, k) if k:match("^Color[SCGO]") and k ~= "ColorGradingIntensity" or k == "SceneColorTint" then t[k] = {} return rawget(t, k) end end }),
         CaptureScene = function() calls.capture = (calls.capture or 0) + 1; if onShot then onShot() end end })
     return a
 end
@@ -606,7 +607,9 @@ before = #spawned
 aim(hand, seen); step(3)
 check(not hand.SplineMeshComponent.vis, "con la guía no se ve el cable que se va por detrás del arco")
 check(#spawned == before + 2 and hand.BreakDistance == 1300, "apuntando enseña el cable y no toca el límite del que está en la mano")
-hand.m_replicationData.bIsRetracting = true; step(30)
+hand.m_replicationData.bIsRetracting = true; step()
+check(not spawned[before + 1].dead, "la guía aguanta hasta que está el cable definitivo")
+step(60)
 check(plugged == 1 and hand.dead and cdo.BreakDistance == 1300, "al soltarlo se conecta y el límite general queda como estaba")
 clock = clock + 1.1; step(2)
 local put = wires[#wires]
@@ -772,7 +775,7 @@ do
     local pov = { Location = G.v(800, 0, 250), Rotation = { Pitch = -10, Yaw = 180, Roll = 0 } }
     pcm.CameraCachePrivate = { POV = pov }
     pc.GetComponentByClass = function() return tool end
-    pc.GrabbedCable, pc.CurrentCursorHit = false, { ImpactPoint = G.v(0, 0, 0) }
+    pc.GrabbedCable, pc.CachedMoveDirection, pc.CurrentCursorHit = false, G.v(0, 0, 0), { ImpactPoint = G.v(0, 0, 0) }
     local ground, block = G.v(1e6, 400, 0), false
     statics.LineTraceSingle = function(_, _, from, to, _, _, _, _, hit)
         if from.X < 5e5 then hit.ImpactPoint = to; return block end
@@ -802,6 +805,8 @@ do
     looking = G.v(-400, 0, 0)
     local function untouched(what) step(); check(pov.Location.X == 800 and tool.MaxDistance == 1500, what); late() end
     step(); late()
+    pc.CachedMoveDirection = G.v(1, 0, 0); untouched("andando no se toca la cámara: torcería los controles"); pc.CachedMoveDirection = G.v(0, 0, 0)
+    step(); late(); step(); check(tool.MaxDistance > 9e5, "y al parar vuelve"); late()
     pc.ToolActiveItem = obj(); untouched("con la herramienta de terreno tampoco"); pc.ToolActiveItem = nil
     pc.GrabbedCable = { IsValid = function() return true end, SourceSlot = { Component = obj({ GetOwner = function() return A end }) },
         PrimaryActorTick = { TickGroup = 5 }, AdaptiveTickComponent = obj({ FarTickDistance = 10000, NearTickDistance = 5000 }), Built = true,
@@ -837,6 +842,8 @@ do
     check(tool.MaxDistance == 1500 and pov.Location.X == 810, "si faltó el aviso, se repara sin pisar la cámara nueva")
     looking = G.v(-400, 0, 0); step(); late(); step(); step()
     check(tool.MaxDistance == 1500, "tras un fotograma sin aviso, espera a que vuelva a llegar")
+    local lens = require("state").shown.cam.CaptureComponent2D
+    check(lens.CaptureSource == 8 and lens.PostProcessSettings.bOverride_ColorGradingIntensity and lens.PostProcessSettings.ColorGain.W == 1, "la vista lleva los contornos y no corrige el color dos veces")
     pawn.HeldItem, pc.GetComponentByClass, statics.LineTraceSingle = nil, comp, nil
 end
 

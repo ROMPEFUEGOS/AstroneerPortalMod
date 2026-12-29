@@ -461,8 +461,14 @@ local function follow(pc, now)
         return
     end
     held = nil
+    local chosen = how == "suelto" and now - (x.last or 0) < GRACE and x.lastPick
+    if chosen and shown and not x.wire then -- la guía sigue a la vista hasta que esté puesto el cable definitivo
+        local guide_ = shown
+        shown = nil
+        after(0.6, function() E.destroy(guide_.pieces) end)
+    end
     T.hide()
-    if how == "suelto" and x.lastPick and now - x.last < GRACE then connect(pc, x, x.lastPick) end
+    if chosen then connect(pc, x, chosen) end
 end
 
 function T.tick(pc)

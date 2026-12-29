@@ -7,20 +7,47 @@ local ok, same, try, log, vec, static, planets, place = E.ok, E.same, E.try, E.l
 local cfg, win = S.cfg, S.win
 local V = {}
 
+-- El contorno del objeto señalado es un efecto de pantalla: hay que capturar después de los efectos. Los demás se
+-- anulan en esta cámara, porque la pantalla ya los aplica encima de la vista.
+local ONE, ZERO = { X = 1, Y = 1, Z = 1, W = 1 }, { X = 0, Y = 0, Z = 0, W = 0 }
+local NEUTRAL = {
+    AutoExposureMethod = 2, AutoExposureBias = 0, AutoExposureApplyPhysicalCameraExposure = false,
+    WhiteTemp = 6500, WhiteTint = 0, ColorGradingIntensity = 0, SceneColorTint = { R = 1, G = 1, B = 1, A = 1 },
+    BlueCorrection = 0, ExpandGamut = 0, ToneCurveAmount = 0,
+    VignetteIntensity = 0, BloomIntensity = 0, GrainIntensity = 0, SceneFringeIntensity = 0, LensFlareIntensity = 0, MotionBlurAmount = 0,
+}
+for _, range in ipairs({ "", "Shadows", "Midtones", "Highlights" }) do
+    for _, k in ipairs({ "Saturation", "Contrast", "Gamma", "Gain" }) do NEUTRAL["Color" .. k .. range] = ONE end
+    NEUTRAL["ColorOffset" .. range] = ZERO
+end
+
+local function neutral(cc, on)
+    local ps = cc.PostProcessSettings
+    for k, v in pairs(NEUTRAL) do
+        if on and type(v) == "table" then
+            local cur = ps[k]
+            for axis, n in pairs(v) do cur[axis] = n end
+        elseif on then ps[k] = v end
+        ps["bOverride_" .. k] = on
+    end
+end
+
 -- Variantes de captura; F10 las recorre para averiguar cuál se ve bien en este juego.
 local MODES = {
+    { "HDR con contornos", source = 8, matrix = true, neutral = true },
     { "HDR, ventana exacta", source = 1, matrix = true },
     { "color final, ventana exacta", source = 2, matrix = true },
     { "HDR, camara normal", source = 1 },
     { "color final, camara normal", source = 2 },
     { "prueba: magenta liso", clear = true },
 }
-local mode = 1
+local mode = cfg.outline == false and 2 or 1
 
 local function setMode(p)
     local m, cc = MODES[mode], p.cam.CaptureComponent2D
     p.mode = mode
     cc.CaptureSource = m.source or 1
+    try("efectos de la vista", neutral, cc, m.neutral or false)
     cc.bUseCustomProjectionMatrix = m.matrix or false
     cc.FOVAngle = 90
 end

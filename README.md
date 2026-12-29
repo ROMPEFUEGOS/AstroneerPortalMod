@@ -13,7 +13,7 @@ Mod Lua para UE4SS v4.0.0 más un `.pak` propio con el objeto «Portal XL». No 
 - Fijado no se puede arrancar con la mano: primero hay que soltarlo.
 - Entre planetas, el juego oculta el terreno, las nubes y el cielo del planeta donde no estás (`AstroPlanet.IsLocallyVisible`). El mod los enseña solo a la cámara del portal (`SetVisibleInSceneCaptureOnly`); `farSky = false` en `config.lua` deja solo el terreno.
 - Mientras algo atraviese el portal (vía, andamio, anclaje, cable o vehículo) no se puede cambiar el canal ni soltar el arco.
-- El cursor atraviesa el portal: señalar, coger, colocar y pulsar lo que haya al otro lado, con el alcance normal contado a través del hueco. Solo a pie; con la herramienta de terreno actúa en tu lado.
+- El cursor atraviesa el portal: señalar, coger, colocar y pulsar lo que haya al otro lado, con el alcance normal contado a través del hueco. Solo a pie y parado: al andar o con la herramienta de terreno actúa en tu lado.
 - Vías y andamios: con el poste en la mano se enseña el recorrido con los colores del juego y al soltarlo se unen. **F6** lo fuerza. **F9** escribe un diagnóstico.
 - Anclajes de oxígeno: se unen solos al colocarlos.
 - Cables eléctricos y de automatización: con el enchufe en la mano, apuntar por el portal al objeto del otro lado; aparece el cable y al soltar se conecta (o **F6**).
@@ -22,7 +22,7 @@ Mod Lua para UE4SS v4.0.0 más un `.pak` propio con el objeto «Portal XL». No 
 - Brazo automático: si su zona de recoger o de dejar cae detrás de la entrada, trabaja con lo que haya en ese sitio al otro lado.
 - Repetidor de proximidad: si su alcance asoma por el portal, activa también lo que haya al otro lado.
 - Objetos sueltos (lanzados, caídos, rodando) y lo que se lleva en la mano: cruzan.
-- `config.lua` admite `autoRails`, `tethers`, `cables`, `arms`, `repeaters`, `loose`, `cursor`, `farSky` y `autoLock` (`false` los desactiva).
+- `config.lua` admite `autoRails`, `tethers`, `cables`, `arms`, `repeaters`, `loose`, `cursor`, `outline`, `farSky` y `autoLock` (`false` los desactiva).
 
 ## Qué conexiones cruzan
 | Conexión del juego | Cruza | Motivo |
@@ -70,7 +70,7 @@ Sin comprobar en el juego (solo en la simulación de `tests/smoke.lua` o ni eso)
 - Guía de vías, unión rápida y orientación del vagón entre planetas.
 - Andamios, anclajes, cables eléctricos y de automatización, y sus bloqueos.
 - Trenes de varios vagones, tractor con remolques, brazo automático y repetidor de proximidad a través del portal.
-- El cursor a través del portal: coger, colocar y pulsar. El 29/12/2026 se confirmó coger, soltar, encajar en ranuras y accionar con F; falta confirmar el cartel del objeto señalado y el dibujo de los cables que se llevan por el otro lado.
+- El cursor a través del portal: coger, colocar y pulsar. El 29/12/2026 se confirmó coger, soltar, encajar en ranuras y accionar con F; también el cartel del objeto señalado y los cables del otro lado. Falta confirmar en pantalla el contorno y que andar hacia el portal no tuerce los controles.
 - Cruce de raíles junto a un portal.
 - Reparación de un poste si la partida se guarda a media unión (`moves.lua`).
 - Que los cables guardados se vuelvan a conectar al cargar.

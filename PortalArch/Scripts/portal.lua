@@ -79,7 +79,6 @@ function P.build(world, arch, front)
         cc.bCaptureEveryFrame = false
         cc.bCaptureOnMovement = false
         cc.bAlwaysPersistRenderingState = true
-        cc.CaptureSource = cfg.captureSource
         cc.TextureTarget = p.target
         cc.bUseCustomProjectionMatrix = true
     end

@@ -102,6 +102,12 @@ local function shift(pc, tool, p, from, hit)
     return true
 end
 
+-- El sentido al andar sale de la misma cámara: con ella al otro lado los controles se tuercen.
+local function walking(pc)
+    local m, v = pc.CachedMoveDirection, pc.Pawn:GetVelocity()
+    return m and m.X and G.len(vec(m)) > 0.01 or v and v.X and G.len(vec(v)) > 20
+end
+
 -- Un cable que nace al otro lado se maneja allí; los que nacen en este los lleva cables.lua.
 local function cableHere(pc, p)
     local cable = pc.GrabbedCable
@@ -157,7 +163,7 @@ function C.tick(pc)
     S.through, fired = nil, false
     local pawn = pc.Pawn
     local tool = S.cfg.cursor ~= false and not S.join and not ok(pawn:GetAttachParentActor()) and pc:GetComponentByClass(static("/Script/Astro.MultiTool"))
-    local stop = not ok(tool) and "sin multiherramienta" or ok(pc.ToolActiveItem) and "herramienta en la mano"
+    local stop = not ok(tool) and "sin multiherramienta" or ok(pc.ToolActiveItem) and "herramienta en la mano" or walking(pc) and "andando"
     if stop then because(stop) else
         local p, from, hit = aim(pc, tool)
         if p then

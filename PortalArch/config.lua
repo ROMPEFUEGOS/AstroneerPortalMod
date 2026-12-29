@@ -12,7 +12,7 @@ return {
 
     showView = true,         -- ver el otro lado
     textureWidth = 1280,     -- resolución de la vista; bájala si pierdes fps
-    captureSource = 1,       -- 1 = color HDR de escena, 2 = color final
+    outline = true,          -- ver por el portal el contorno del objeto señalado
     textureFormat = 6,       -- 6 = RGBA16f, 2 = RGBA8
     viewDistance = 12000,    -- a partir de aquí no se dibuja la vista (cm)
 
