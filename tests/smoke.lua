@@ -342,6 +342,21 @@ check(G.dist(native.s, posts[2].pos) < 1, "la curva pasa al espacio de B")
 check(G.dist(native.up, upB) > 0.05 and G.dot(native.up, lean) > 0.9, "y su arriba también: el vagón no sale tumbado")
 car.pos = G.v(1e6, -20, 0); clock = clock + 1; step()
 check(math.abs(car.pos.X - 20) < 1e-3, "y vuelve a A")
+-- Parado, el juego lo lleva de golpe a la otra punta (al sacar algo de él): vuelve a su sitio.
+do
+    local d, post = car.ReplicatedMovementData, comps[2]
+    d.TargetSlot, d.DistanceFromTargetPost, d.bInvertRotation = { Component = post, SlotName = "x" }, 0, false
+    d.CurrentRailConnectionID = -1; step(3); d.CurrentRailConnectionID = 21
+    car.pos = G.v(1e6, 1000, 0); step(60)
+    d.TargetSlot.Component, d.DistanceFromTargetPost = comps[1], 7
+    car.pos = G.v(1200, 0, 0); step()
+    check(G.dist(car.pos, G.v(1e6, 1000, 0)) < 1, "el vagón parado no se va al otro lado")
+    check(d.TargetSlot.Component == post and d.DistanceFromTargetPost == 0, "y sigue apuntando a su poste")
+    d.CurrentRailConnectionID = -1; step(3); d.CurrentRailConnectionID = 21
+    car.pos = G.v(1200, 0, 0); step()
+    check(car.pos.X == 1200, "si se quita y se pone en otro sitio, se queda donde se ponga")
+    d.TargetSlot, d.CurrentRailConnectionID = nil, -1; step(3); d.CurrentRailConnectionID = 21
+end
 -- Un tren a medias: el vagón enganchado cuelga del primero y el juego los coloca juntos en cada frame.
 car.pos = G.v(1200, 0, 0); clock = clock + 1; step()
 local tail = actor("VagonCola", G.v(700, 0, 0))
@@ -549,17 +564,43 @@ FindAllOf = function(c)
     return before3(c)
 end
 pawn.pos = G.v(600, 0, 50)
-local function aim(c, at) local eye = G.add(pawn.pos, G.v(300, 0, 200)); c.tip = G.add(eye, G.mul(G.sub(at, eye), 0.3)) end
+-- El enchufe se dibuja por encima del cursor y no pasa del largo del cable: no indica a dónde se apunta.
+local looking
+local function aim(c, at)
+    looking = at
+    c.tip = G.add(pawn.pos, G.v(0, 900, 400))
+end
+pc.GetCursorVector = function(_, o, d)
+    local eye = G.add(pawn.pos, G.v(300, 0, 200))
+    local r = G.sub(looking, eye)
+    o.X, o.Y, o.Z = eye.X, eye.Y, eye.Z
+    d.X, d.Y, d.Z = r.X / G.len(r), r.Y / G.len(r), r.Z / G.len(r)
+    return true
+end
 local seen = G.v(-500, 0, 100) -- la toma de B tal como se ve por el portal
 before = #spawned
 local hitch = conn(plugA, nil, { UsePhysicsConstraint = true }); aim(hitch, seen)
 clock = clock + 3; step(30)
 check(#spawned == before, "el enganche de un vehículo no se ofrece")
 hitch.dead = true
+local breath = conn(socket(pawn, "Oxigeno")); aim(breath, seen) -- el oxígeno del jugador, siempre a medias
 local hand = conn(plugA); aim(hand, G.v(600, 3000, 100))
 clock = clock + 3; step(30)
 check(#spawned == before, "sin apuntar a la toma no hay guía")
+-- Más cerca de la toma que del centro de la mirada: cuenta dónde da el cursor al otro lado.
+statics.LineTraceSingle = function(_, _, from, to, _, _, _, _, hit)
+    if from.X < 5e5 then return false end
+    hit.ImpactPoint = G.v(1e6 + 250, 500, 100)
+    return true
+end
+aim(hand, G.v(-900, 550, 100)); step(3)
+check(#spawned == before + 2, "vale con apuntar al objeto aunque la toma quede a un lado")
+statics.LineTraceSingle = nil
+aim(hand, G.v(600, 3000, 100)); step(40)
+check(spawned[before + 1].dead and hand.SplineMeshComponent.vis, "al apartar el cursor se quita la guía y vuelve el cable del juego")
+before = #spawned
 aim(hand, seen); step(3)
+check(not hand.SplineMeshComponent.vis, "con la guía no se ve el cable que se va por detrás del arco")
 check(#spawned == before + 2 and hand.BreakDistance == 1300, "apuntando enseña el cable y no toca el límite del que está en la mano")
 hand.m_replicationData.bIsRetracting = true; step(30)
 check(plugged == 1 and hand.dead and cdo.BreakDistance == 1300, "al soltarlo se conecta y el límite general queda como estaba")
@@ -689,6 +730,8 @@ local thing = actor("EnLaMano", G.v(-200, 0, 100))
 pawn.HeldItem = thing
 pawn.pos = G.v(100, 0, 50); step(2); pawn.pos = G.v(-10, 0, 50); step()
 check(pawn.pos.X > 9e5 and G.dist(thing.pos, G.v(1e6, 200, 100)) < 1e-3, "lo que lleva en la mano cruza con él")
+thing.pos = G.v(-300, 0, 100); clock = clock + 1; step()
+check(G.dist(thing.pos, G.v(1e6, 300, 100)) < 1e-3, "si el juego lo deja al otro lado, se trae")
 pawn.HeldItem = nil
 
 -- Objetos sueltos: los que ruedan cruzan; los quietos ni se miran.
@@ -738,6 +781,7 @@ do
     pa.other = pb
     local r = { id = 5, near = pa, curve = { s = G.v(2000, 0, 0), st = G.v(-4000, 0, 0), e = G.v(-2000, 0, 0), et = G.v(-4000, 0, 0) } }
     local wagon, turned = actor("Vagon2", G.v(1990, 0, 0)), 0
+    wagon.ReplicatedMovementData = { CurrentRailConnectionID = 5, DistanceFromTargetPost = 0 }
     pawn.GetAttachParentActor = function() return wagon end
     local keep = pc.SetControlRotation
     pc.SetControlRotation = function() turned = turned + 1 end

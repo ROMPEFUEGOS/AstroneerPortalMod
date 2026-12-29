@@ -190,8 +190,26 @@ function X.findMovers()
     end
 end
 
+-- Lo que se lleva en la mano no puede estar al otro lado del portal: si el juego lo deja allí, se trae.
+local nextHand = 0
+local function fetchHeld(pawn)
+    local item = pawn.HeldItem
+    if os.clock() < nextHand or not ok(item) or ok(item:GetAttachParentActor()) then return end
+    local me, it = loc(pawn), loc(item)
+    if G.dist(me, it) < 5000 then return end
+    for _, p in ipairs(S.portals) do
+        if p.ready and G.dist(G.mapPoint(p.other.frame, p.frame, it), me) < 3000 then
+            nextHand = os.clock() + 0.5
+            log("objeto en la mano %s: estaba al otro lado; se trae", item:GetFName():ToString())
+            carry(item, p.other, p, { p.arch, p.back, p.quad, pawn }, 0)
+            return
+        end
+    end
+end
+
 function X.tick(pc)
     local pawn = pc.Pawn
+    try("objeto en la mano", fetchHeld, pawn)
     if not S.me or S.me.actor ~= pawn then S.me = { actor = pawn, pawn = true, last = {} } end
     local movers = { table.unpack(S.movers) }
     for _, m in ipairs(S.loose) do movers[#movers + 1] = m end

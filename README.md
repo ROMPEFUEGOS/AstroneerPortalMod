@@ -56,22 +56,25 @@ Preparado para Linux con Steam y Proton. El objeto del catálogo no se incluye p
 ## Objeto nuevo
 `pak/build.py <repak> <pakchunk0> dist/PortalArch_P.pak` lo genera desde la copia instalada del juego. Clona el arco, su ficha y su material, y amplía cinco recursos: MasterItemList, las dos listas de objetos conocidos, la lista creativa de la impresora y la propia impresora grande. Hay que regenerarlo cuando se actualice el juego (`dist/version.txt` guarda el tamaño del pak original). No redistribuir: contiene datos del juego.
 
-## Estado (28/12/2026)
+## Estado (29/12/2026)
 Comprobado en el juego:
 - Con los arcos de sensor originales, en el mismo planeta: ver el otro lado, espalda sólida, cruzar a pie, en rover y en vagón, y vía partida.
 - Con el objeto nuevo: catálogo, panel con flechas, rótulo, enlace por canal, guardar y cargar, y cruzar a pie entre planetas en los dos sentidos.
 
 - Vías entre planetas, vista del terreno del otro planeta, y que con una vía no se cambie el canal ni se suelte el arco.
+- Llevar algo en la mano y lanzar objetos por el portal, llamar a un vagón desde una estación al otro lado, y cargar una partida con una vía puesta. Cruzar con el VTOL.
 
 Sin comprobar en el juego (solo en la simulación de `tests/smoke.lua` o ni eso):
 - Guía de vías, unión rápida y orientación del vagón entre planetas.
 - Andamios, anclajes, cables eléctricos y de automatización, y sus bloqueos.
-- Trenes de varios vagones, tractor con remolques, brazo automático, repetidor de proximidad, VTOL, objetos sueltos y objeto en la mano a través del portal.
-- Estación y cruce de raíles junto a un portal.
+- Trenes de varios vagones, tractor con remolques, brazo automático y repetidor de proximidad a través del portal.
+- Vagón parado que el juego llevaba de golpe a la otra punta de la vía al sacar un objeto de él: el mod lo devuelve a su sitio, sin conocer todavía la causa.
+- Cables apuntando con la dirección real del cursor.
+- Cruce de raíles junto a un portal.
 - Reparación de un poste si la partida se guarda a media unión (`moves.lua`).
 - Que los cables guardados se vuelvan a conectar al cargar.
 - Coste en survival (10000 bytes, 4 de tungsteno).
-- Guardar y cargar con vía; rover entre planetas y multijugador.
+- Rover entre planetas y multijugador.
 
 Tras actualizar el mod hay que reiniciar el juego.
 

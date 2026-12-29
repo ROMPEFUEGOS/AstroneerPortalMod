@@ -205,6 +205,7 @@ local function settle(pc)
 end
 
 function P.tick(pc)
+    trains.frame = trains.frame + 1
     local busy = false
     for _, r in ipairs(S.paths) do
         if ok(r.native) then

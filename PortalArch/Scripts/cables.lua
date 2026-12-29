@@ -15,6 +15,7 @@ local T = {}
 local FAR = 1e9
 local SAG = 0.15
 local AIM = math.cos(math.rad(15)) -- desviación máxima al apuntar a una toma
+local TOUCH = 350                  -- distancia a la toma desde donde da el cursor
 local GRACE = 0.4                  -- margen entre la última guía y el momento de soltar
 local held, shown                  -- cable en la mano y su guía
 local nextFind, nextSlots, nextSync = 0, 0, 0
@@ -51,7 +52,8 @@ end
 local function findHeld()
     for _, c in ipairs(all("SlotConnection")) do
         local x = try("leer cable", read, c)
-        if x and x.held then
+        -- El anclaje de oxígeno del propio jugador también es un cable a medio conectar: no cuenta.
+        if x and x.held and not (S.pc and same(x.from.Component:GetOwner(), S.pc.Pawn)) then
             x.limit = x.wire and c.ComponentBreakDistance or c.BreakDistance
             x.owner = x.from.Component:GetOwner()
             x.near = portalsAt(at(x.from), x.limit)
@@ -109,21 +111,50 @@ local function actuatorsNear(q, x)
     return out
 end
 
--- La toma a la que se apunta: el enchufe sigue al cursor, así que la mirada pasa por él.
-local function aimed(x, eye, p)
-    local tip = ok(x.conn.TargetPoint) and vec(x.conn.TargetPoint:K2_GetComponentLocation())
-    if not tip then return end
-    local ray = G.sub(tip, eye)
-    local n, best = G.len(ray), nil
-    if n < 1 then return end
+-- Rayo del cursor, tal como lo calcula el juego. El enchufe no sirve para apuntar: se dibuja casi un metro
+-- por encima y no pasa del largo del cable.
+local function cursor(pc)
+    local o, d = {}, {}
+    if not pc:GetCursorVector(o, d) or not o.X or not d.X then return nil end
+    o, d = vec(o), vec(d)
+    local n = G.len(d)
+    if n < 1e-3 then return nil end
+    return o, G.mul(d, 1 / n)
+end
+
+-- Dónde da el cursor al otro lado del portal, si pasa por el hueco.
+local function beyond(p, eye, ray, reach)
+    local a, b = p.frame, p.other.frame
+    local e, f = G.toLocal(a, eye), G.toLocal(a, G.add(eye, G.mul(ray, 100)))
+    local dx = f.X - e.X
+    if e.X <= 0 or dx >= 0 then return nil end
+    local k = e.X / -dx
+    local cut = G.v(0, e.Y + (f.Y - e.Y) * k, e.Z + (f.Z - e.Z) * k)
+    if not G.inWindow(cut, a.S, S.win) then return nil end
+    local from, dir = G.mapPoint(a, b, G.fromLocal(a, cut)), G.mapDir(a, b, ray)
+    local none, hit = { R = 0, G = 0, B = 0, A = 0 }, {}
+    local q = p.other
+    if static("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(q.arch, from, G.add(from, G.mul(dir, reach)), 0, false, { q.arch, q.back, q.quad }, 0, hit, true, none, none, 0) then
+        return vec(hit.ImpactPoint)
+    end
+end
+
+-- La toma a la que se apunta: la más cercana a donde da el cursor al otro lado o, si no da en nada, la
+-- más alineada con él.
+local function aimed(x, eye, ray, p)
+    local best
     local s = at(x.from)
+    local spot = try("cursor al otro lado", beyond, p, eye, ray, x.limit + 500)
     for _, t in ipairs(spots[p] or {}) do
         if ok(t.ref and t.ref.Component or t.comp) then
             local d = G.sub(G.mapPoint(p.other.frame, p.frame, t.pos), eye)
-            local c = G.dot(d, ray) / (G.len(d) * n)
-            if c > AIM and (not best or c > best.c) then
+            local c = G.dot(d, ray) / G.len(d)
+            local far = spot and G.dist(spot, t.pos)
+            local on = c > AIM or far and far < TOUCH
+            if far then c = 2 - far / 1e4 end -- dar en algo cuenta más que la alineación
+            if on and (not best or c > best.c) then
                 local w = rope.curve(p, s, t.pos, SAG)
-                if w and G.dist(w.s, w.e) < x.limit then best = { c = c, t = t, w = w, p = p } end
+                if w and G.dist(w.s, w.e) < x.limit then best = { c = c, t = t, w = w, p = p } elseif w then x.long = true end
             end
         end
     end
@@ -145,15 +176,25 @@ local function styleOf(c, mat)
 end
 
 function T.hide()
-    if shown then E.destroy(shown.pieces); shown = nil end
+    if not shown then return end
+    E.destroy(shown.pieces)
+    for _, c in ipairs(shown.held) do if ok(c) then try("devolver cable de la mano", function() c:SetVisibility(true, false) end) end end
+    shown = nil
+end
+
+-- El cable del juego se va hacia lo que hay detrás del arco: mientras se enseña la guía, sobra.
+local function hideHeld(x)
+    for _, c in ipairs({ x.conn.SplineMeshComponent, x.conn.SegmentComponent }) do
+        if ok(c) and c:IsVisible() then c:SetVisibility(false, false); shown.held[#shown.held + 1] = c end
+    end
 end
 
 local function guide(world, x, pick)
-    if shown and not rope.moved(shown.w, pick.w) then shown.t = pick.t; return end
+    if shown and not rope.moved(shown.w, pick.w) then shown.t = pick.t; hideHeld(x); return end
     T.hide()
     local g = rope.globals()
     local style = styleOf(x.conn, g and g.IndicatorMaterial)
-    if style then shown = rope.draw(world, x.p, pick.w, style); shown.t = pick.t end
+    if style then shown = rope.draw(world, x.p, pick.w, style); shown.t, shown.held = pick.t, {}; hideHeld(x) end
 end
 
 ---------------------------------------------------------------- conectar
@@ -194,7 +235,11 @@ local function connect(pc, x, t)
     if not channel.paired(p) then toast(pc, "El canal del portal está cambiando: espera un momento"); return end
     if x.wire then
         -- El cable de automatización lo termina el que está en la mano: si ya no existe, no se puede.
-        if not ok(x.conn) then return end
+        if not ok(x.conn) then
+            log("cable de automatización: el juego lo ha retirado antes de conectarlo")
+            toast(pc, "No se ha podido conectar: con el cable aún en la mano, pulsa F6")
+            return
+        end
         x.conn.BreakDistance, x.conn.ComponentBreakDistance = FAR, FAR
         x.conn:MakeComponentConnection(t.comp, t.pos, t.up)
         log("cable de automatización: %s -> %s", name(x.owner), name(t.comp:GetOwner()))
@@ -412,14 +457,22 @@ local function follow(pc, now)
         if now >= nextSlots then
             nextSlots = now + 2
             spots = {}
-            for _, p in ipairs(x.near) do spots[p] = x.wire and actuatorsNear(p.other, x) or slotsNear(p.other, x) end
+            for _, p in ipairs(x.near) do
+                spots[p] = x.wire and actuatorsNear(p.other, x) or slotsNear(p.other, x)
+                if x.count ~= #spots[p] then x.count = #spots[p]; log("  tomas posibles al otro lado de %s: %d", name(p.arch), #spots[p]) end
+            end
         end
-        local eye, pick = vec(pc.PlayerCameraManager:GetCameraLocation()), nil
-        for _, p in ipairs(x.near) do
-            local k = aimed(x, eye, p)
+        local eye, ray = cursor(pc)
+        local pick
+        x.long = false
+        for _, p in ipairs(eye and x.near or {}) do
+            local k = aimed(x, eye, ray, p)
             if k and (not pick or k.c > pick.c) then pick = k end
         end
         if pick then x.p = pick.p; guide(pc:GetWorld(), x, pick); x.last, x.lastPick = now, pick.t
+        elseif x.long and not x.warned then
+            x.warned = true
+            toast(pc, ("Demasiado lejos: este cable llega a %d metros"):format(x.limit // 100))
         elseif shown and now - (x.last or 0) > GRACE then T.hide() end
         return
     end
