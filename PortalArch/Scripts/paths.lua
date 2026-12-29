@@ -199,6 +199,7 @@ end
 -- El mismo repaso, cuando el juego ya ha movido los vagones en este fotograma.
 local function settle(pc)
     if not ok(pc) or not ok(pc.Pawn) then return end
+    for _, cars in pairs(S.cars or {}) do trains.hold(cars, pc.Pawn.HeldItem) end
     for _, r in ipairs(S.paths) do
         local group = ok(r.native) and r.kind.cars and carsOn(r) or {}
         if #group > 0 then trains.arrange(pc, r, S.cars[r.kind.id], group) end
@@ -207,6 +208,7 @@ end
 
 function P.tick(pc)
     local busy = false
+    for _, cars in pairs(S.cars or {}) do busy = trains.call(cars, pc.Pawn.HeldItem) or busy end
     for _, r in ipairs(S.paths) do
         if ok(r.native) then
             -- Si el juego recalcula la curva entre los postes reales, se vuelve a poner la nuestra.
@@ -214,7 +216,6 @@ function P.tick(pc)
                 if not r.told then r.told = true; log("%s %d: el juego recalculó la curva; repuesta", r.kind.name, r.id) end
                 setNative(r)
             end
-            if r.kind.cars then trains.call(r, S.cars[r.kind.id] or {}, pc.Pawn.HeldItem) end
             local group = r.kind.cars and carsOn(r) or {}
             if #group > 0 then busy = true; moveCars(pc, r, group) end
         end

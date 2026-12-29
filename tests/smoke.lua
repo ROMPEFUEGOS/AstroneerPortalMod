@@ -380,9 +380,18 @@ do
         d.DistanceFromTargetPost = 2500
         d.DesiredPath = setmetatable(list(l), { __len = function() return #l end })
     end
-    local extra = actor("PosteAnterior")
+    local extra = actor("PosteAnterior"); extra.pos = G.v(1200, 5000, 0)
+    local other = obj({ GetOwner = function() return extra end })
+    -- Una vía normal que llega al poste de A.
+    local plain = splineMesh()
+    plain.s, plain.st, plain.e, plain.et, plain.up = G.v(1200, 5000, 0), G.v(0, -5000, 0), G.v(1200, 0, 0), G.v(0, -5000, 0), G.v(0, 0, 1)
+    local locals = net.RailConnectionLocalData.ForEach
+    net.RailConnectionLocalData.ForEach = function(_, f)
+        for _, c in ipairs(conns) do f({ get = function() return c.ConnectionId end }, { get = function() return { Spline = c.ConnectionId == 22 and plain or native, CollisionMeshes = list({}) } end }) end
+    end
+    conns[2] = { ConnectionId = 22, bIsIndicator = false, PostOneSlot = { Component = other, SlotName = "x" }, PostTwoSlot = { Component = comps[1], SlotName = "x" } }
     for _, way in ipairs({ { first, last }, { last, first } }) do
-        call(way[1], { comps[1], comps[2] })
+        call(way[1], way[1] == first and { comps[1], comps[2] } or { comps[2], comps[1] })
         local prev, jumps, fast, crossed = way[1], 0, 0, 0
         for _ = 1, 175 do -- 2,8 s
             step()
@@ -392,7 +401,7 @@ do
             prev = car.pos
         end
         check(crossed == 1 and jumps == 0 and fast > 20, "rueda seguido y cruza una vez")
-        check(G.dist(car.pos, way[2]) < 1 and d.DistanceFromTargetPost < 1, "y llega a su poste antes de los 3 s")
+        check(G.dist(car.pos, way[2]) < 1 and d.DistanceFromTargetPost == 2500, "y llega a su poste antes de los 3 s")
         local x = G.axes(car.rot)
         local _, t = G.curve(r.curve, G.dist(G.toLocal(r.near.frame, G.dist(way[2], first) < 1 and first or G.mapPoint(r.near.other.frame, r.near.frame, last)), r.curve.s) < 1 and 0 or 1)
         local side = (way[2] == first) == (r.near.side == "a") and r.near or r.near.other
@@ -400,19 +409,35 @@ do
         check(math.abs(G.dot(x, w)) / G.len(w) > 0.999, "derecho sobre la vía")
     end
     local function still(what) step(60); check(G.dist(car.pos, first) < 1, what) end
-    call(first, { comps[2], actor("OtroPoste") }); still("si no pasa por el portal, es cosa del juego")
-    power.CurrentAvailablePower = 0; call(first, { comps[2], comps[1] }); still("sin energía no rueda"); power.CurrentAvailablePower = 4
-    d.CurrentDriver = { pawn }; call(first, { comps[2], comps[1] }); still("con alguien a bordo lo mueve el juego"); d.CurrentDriver = {}
-    call(first, { comps[2], comps[1] })
+    call(first, { comps[1], other }); still("si no pasa por el portal, es cosa del juego")
+    power.CurrentAvailablePower = 0; call(first, { comps[1], comps[2] }); still("sin energía no rueda"); power.CurrentAvailablePower = 4
+    d.CurrentDriver = { pawn }; call(first, { comps[1], comps[2] }); still("con alguien a bordo lo mueve el juego"); d.CurrentDriver = {}
+    call(first, { comps[1], comps[2] })
     for _ = 1, 60 do d.DistanceFromTargetPost = d.DistanceFromTargetPost - 5; step() end
     check(G.dist(car.pos, first) < 1, "si el juego ya lo mueve, no se toca")
+    call(first, { comps[1], comps[2] }); step(60); d.CurrentDriver = { pawn }; step()
+    check(d.DistanceFromTargetPost > 100 and d.DistanceFromTargetPost < 2400, "si alguien se sube a medio camino, el juego sigue desde ahí"); d.CurrentDriver = {}
     -- Viene lanzado de otro tramo y el juego lo congela al entrar en el del portal.
-    call(first, { extra, comps[1], comps[2] }); d.CurrentSpeedMultiplier = 1
+    call(first, { other, comps[1], comps[2] }); d.CurrentSpeedMultiplier = 1
     step(4); local early = car.pos; step(6)
     check(G.dist(car.pos, early) > 150, "sigue a la velocidad que traía")
     step(160); check(G.dist(car.pos, last) < 1, "y llega al poste del otro lado"); d.CurrentSpeedMultiplier = 0
-    long = 2; call(first, { comps[2], comps[1] }); still("con varios vagones tampoco"); long = 1
+    -- Congelado ya en el tramo anterior: rueda por los dos, y el salto que da el juego a los 3 s no se ve.
+    d.CurrentRailConnectionID = 22; call(extra.pos, { other, comps[1], comps[2] })
+    local prev, jumps, crossed = car.pos, 0, 0
+    for i = 1, 330 do
+        if i == 187 then onShot = function() if G.dist(car.pos, G.v(1200, 900, 0)) < 1 then jumps = jumps + 1 end end; car.pos = G.v(1200, 900, 0) end
+        step(); onShot = nil
+        local gone = G.dist(car.pos, prev)
+        if gone > 1e5 then crossed = crossed + 1 elseif gone > 60 then jumps = jumps + 1 end
+        prev = car.pos
+    end
+    check(jumps == 0 and crossed == 1, "por varios tramos rueda seguido y cruza una vez")
+    check(G.dist(car.pos, last) < 1, "y llega al poste que llama antes de que lo ponga el juego")
+    hush(); d.CurrentRailConnectionID = 21
+    long = 2; call(first, { comps[1], comps[2] }); still("con varios vagones tampoco"); long = 1
     hush(); d.DesiredPath, d.movementState = nil, nil
+    conns[2] = nil; net.RailConnectionLocalData.ForEach = locals
     car.pos, car.rot = G.v(200, 0, 0), old; r.rest = nil; clock = clock + 1; step(3)
 end
 -- Parado, el juego lo lleva de golpe a la otra punta (al sacar algo de él): vuelve a su sitio.
