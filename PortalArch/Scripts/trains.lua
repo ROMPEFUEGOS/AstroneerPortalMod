@@ -379,28 +379,11 @@ end
 
 ---------------------------------------------------------------- con el jugador a bordo
 
--- La cabeza del tren según hacia dónde va.
-local function headOf(train)
-    local first, last = train[1], train[#train]
-    local a, b = first.ReplicatedMovementData, last.ReplicatedMovementData
-    if a.CurrentRailConnectionID == b.CurrentRailConnectionID then return a.DistanceFromTargetPost <= b.DistanceFromTargetPost and first or last end
-    local live = K.connections(K.byId.rail, K.networkOf(K.byId.rail))
-    for i = 1, #train - 1 do
-        local p, q = train[i].ReplicatedMovementData, train[i + 1].ReplicatedMovementData
-        if p.CurrentRailConnectionID ~= q.CurrentRailConnectionID then
-            local exit = p.TargetSlot.Component
-            for _, x in ipairs(live) do
-                if x.id == q.CurrentRailConnectionID and (same(x.from.Component, exit) or same(x.to.Component, exit)) and not same(q.TargetSlot.Component, exit) then return last end
-            end
-            return first
-        end
-    end
-end
-
--- Devuelve al jugador a su asiento. Si justo se ha bajado, el juego lo ha dejado junto a la cabeza.
+-- Devuelve al jugador a su asiento. Si justo se ha bajado, el juego lo ha dejado junto al poste.
 local function seat()
     local l = S.lent
     S.lent = nil
+    if l and ok(l.pc) then l.pc:SetActorTickEnabled(true) end
     if not l or not ok(l.pawn) then return end
     if same(l.pawn:GetAttachParentActor(), l.seat) then l.pawn:K2_SetActorRelativeLocation(l.rel, false, {}, true)
     elseif G.dist(loc(l.pawn), l.fake) < G.dist(loc(l.pawn), l.pos) then place(l.pawn, l.pos, rotOf(l.pawn)) end
@@ -414,10 +397,11 @@ function T.back()
     try("asiento", seat)
 end
 
--- El juego mueve el tren solo si el jugador está cerca de la cabeza. Con la máquina empujando y la cabeza ya al
--- otro lado, en otro planeta, lo daría por vacío: lo pararía 3 s y lo llevaría de golpe al final. Mientras el
--- juego calcula se le pone al jugador junto a la cabeza, y vuelve a su asiento antes de dibujar.
-local BESIDE = 5000
+-- Un tren cuelga del poste al que va su primer vagón, que suele ser la máquina, y el juego solo lo mueve si el
+-- jugador está cerca de ese poste. Al empujar hacia otro planeta deja de estarlo en cuanto la máquina entra en la
+-- vía del portal: lo daría por vacío, lo pararía 3 s y lo llevaría de golpe al final. Mientras el juego calcula se
+-- pone al jugador junto al poste, y vuelve a su asiento antes de dibujar.
+local AWAY = 20000 -- cm; de un planeta a otro hay mucho más
 function T.escort(pc)
     if missed then missed = false; return end
     if not ok(pc.Pawn) or not next(S.paths) then return end
@@ -428,11 +412,15 @@ function T.escort(pc)
             if ok(c) and c.ReplicatedMovementData.movementState == 1 and same(chair:GetAttachParentActor(), c) then mine = trainOf(c, cars) end
         end
     end
-    local head = mine and #mine > 1 and headOf(mine)
-    if not head or G.dist(loc(head), loc(pc.Pawn)) < BESIDE then return end
-    local rel, fake = pc.Pawn.RootComponent.RelativeLocation, G.add(loc(head), G.mul(vec(head:GetActorUpVector()), 300))
-    S.lent = { pawn = pc.Pawn, seat = chair, rel = { X = rel.X, Y = rel.Y, Z = rel.Z }, pos = loc(pc.Pawn), fake = fake }
+    local post = mine and #mine > 1 and mine[1].ReplicatedMovementData.TargetSlot.Component
+    if not ok(post) then return end
+    post = post:GetOwner()
+    local me, rel = loc(pc.Pawn), pc.Pawn.RootComponent.RelativeLocation
+    if G.dist(loc(post), me) < AWAY then return end
+    local fake = G.add(loc(post), G.mul(vec(post:GetActorUpVector()), 300))
+    S.lent = { pawn = pc.Pawn, pc = pc, seat = chair, rel = { X = rel.X, Y = rel.Y, Z = rel.Z }, pos = me, fake = fake }
     late.run(pc:GetWorld(), function() try("asiento", seat) end)
+    pc:SetActorTickEnabled(false) -- si no, creería que ha cambiado de planeta y ocultaría el suelo de este
     pc.Pawn:K2_SetActorLocation(fake, false, {}, true)
 end
 

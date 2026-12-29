@@ -469,7 +469,7 @@ do
         check(jumps == 0 and gaps == 0, "el tren rueda entero, sin saltos y sin separarse")
         check(G.dist(head.pos, last) < 1 and mid.pos.X > 9e5 and G.dist(mid.pos, last) < 760, "la cabeza llega a su poste y los demás quedan detrás")
         check(crossed >= 2, "y cada vagón cruza el portal")
-        -- Con el jugador en la máquina y la cabeza ya en el otro planeta: el juego tiene que verlo junto a ella.
+        -- Con el jugador en la máquina, empujando hacia el otro planeta.
         head.ReplicatedMovementData.DesiredPath = {}; step(2)
         local chair, hang, set, home = actor("Asiento"), pawn.GetAttachParentActor, pawn.K2_SetActorLocation, pawn.pos
         chair.GetAttachParentActor = function() return car end
@@ -479,16 +479,18 @@ do
         pawn.K2_SetActorLocation = function(_, p) lent = p; pawn.pos = p end
         pawn.K2_SetActorRelativeLocation = function(_, p) back = p; pawn.pos = home end
         car.pos, home = G.v(1200, 2400, 0), G.v(1200, 2400, 100); pawn.pos = home
-        head.pos = G.v(1e6, 1000, 0)
-        d.CurrentRailConnectionID, head.ReplicatedMovementData.CurrentRailConnectionID, mid.ReplicatedMovementData.CurrentRailConnectionID = 22, 21, 22
-        head.ReplicatedMovementData.TargetSlot = { Component = comps[2], SlotName = "x" }
+        local ticks = {}
+        pc.SetActorTickEnabled = function(_, on) ticks[#ticks + 1] = on end
+        d.CurrentRailConnectionID, d.TargetSlot = 22, { Component = comps[1], SlotName = "x" }
+        step(3)
+        check(not lent, "mientras la máquina va a un poste de este lado, no hace falta")
+        d.CurrentRailConnectionID, d.TargetSlot, d.DistanceFromTargetPost = 21, { Component = comps[2], SlotName = "x" }, 2100
+        car.pos, home = G.v(1100, 0, 0), G.v(1100, 0, 100); pawn.pos = home
         step()
-        check(lent and G.dist(lent, head.pos) < 400, "mientras el juego calcula, el jugador está junto a la cabeza")
+        check(lent and G.dist(lent, last) < 400 and ticks[#ticks] == false, "si va a uno del otro planeta, el juego calcula con el jugador junto a él, sin creer que ha cambiado de planeta")
         step()
-        check(back and back.Y == 2 and G.dist(pawn.pos, home) < 1, "y si falta el aviso, vuelve a su asiento al fotograma siguiente")
-        lent = nil; head.ReplicatedMovementData.TargetSlot = { Component = comps[1], SlotName = "x" }
-        d.TargetSlot = { Component = other, SlotName = "x" }; mid.ReplicatedMovementData.TargetSlot = d.TargetSlot; step(3)
-        check(not lent, "si la cabeza es la máquina, no hace falta")
+        check(back and back.Y == 2 and G.dist(pawn.pos, home) < 1 and ticks[#ticks] == true, "y si falta el aviso, vuelve a su asiento al fotograma siguiente")
+        pc.SetActorTickEnabled = nil
         for _, c in ipairs(cars) do c.ReplicatedMovementData.movementState = 0 end
         pawn.GetAttachParentActor, pawn.K2_SetActorLocation, pawn.pos = hang, set, first
         cars[2], cars[3] = nil, nil; d.movementState, d.CurrentRailConnectionID = 1, 21; step(2)
