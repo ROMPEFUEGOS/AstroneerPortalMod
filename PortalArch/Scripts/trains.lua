@@ -8,7 +8,7 @@ local G = require("geom")
 local S = require("state")
 local E = require("engine")
 local ok, same, try, log, vec, loc, rotOf, static, place, name = E.ok, E.same, E.try, E.log, E.vec, E.loc, E.rotOf, E.static, E.place, E.name
-local T = { frame = 0 }
+local T = {}
 local STEPS = 24
 local JUMP = 300     -- cm de golpe que un vagón parado no puede recorrer
 local STILL = 0.5    -- segundos quieto para darlo por parado
@@ -98,7 +98,7 @@ local function steady(r, c)
     local u = G.toLocal(r.near.frame, space == r.near and pos or G.mapPoint(space.frame, r.near.frame, pos))
     r.rest = r.rest or {}
     local was, i = r.rest[key], info(c)
-    if was and G.dist(u, was.u) > JUMP and not i.called and now - (was.called or -9) > CALLED and now - was.since > STILL and was.seen > 10 and was.tries < 5 and T.frame - was.frame < 3 then
+    if was and G.dist(u, was.u) > JUMP and not i.called and now - (was.called or -9) > CALLED and now - was.since > STILL and was.seen > 10 and was.tries < 5 then
         was.tries = was.tries + 1
         log("vagón %s: salto de %.0f cm estando parado; vuelve a su sitio. Antes dist=%.0f estado=%s poste=%s; ahora dist=%.0f estado=%s poste=%s",
             name(c), G.dist(u, was.u), was.i.dist, tostring(was.i.state), was.i.name, i.dist, tostring(i.state), i.name)
@@ -109,7 +109,6 @@ local function steady(r, c)
                 d.DistanceFromTargetPost, d.bInvertRotation = was.i.dist, was.i.turned
             end)
         end
-        was.frame = T.frame
         place(c, was.pos, was.rot)
         return
     end
@@ -117,7 +116,7 @@ local function steady(r, c)
         r.rest[key] = { u = u, pos = pos, rot = rotOf(c), since = now, seen = 0, i = i, tries = 0 }
     end
     if i.called then r.rest[key].called = now end
-    r.rest[key].frame, r.rest[key].seen = T.frame, r.rest[key].seen + 1 -- un tirón largo de un solo fotograma no es estar parado
+    r.rest[key].seen = r.rest[key].seen + 1 -- un tirón largo de un solo fotograma no es estar parado
 end
 
 -- Si nadie va a bordo y el poste que llama está lejos del jugador, el juego no hace rodar el vagón: espera
@@ -205,8 +204,19 @@ local function called(r, c)
     end
 end
 
-function T.call(r, cars)
-    for _, c in ipairs(cars) do if ok(c) then try("vagón llamado", called, r, c) end end
+-- Un vagón que ha salido de esta vía, o que va en la mano, ya no tiene sitio al que volver.
+local function forget(r, c, held)
+    if c.ReplicatedMovementData.CurrentRailConnectionID == r.id and not (ok(held) and same(held, c)) then return end
+    local key = c:GetAddress()
+    if r.rest then r.rest[key] = nil end
+    if r.sides then r.sides[key] = nil end
+end
+
+-- Antes de colocarlos, en cada fotograma y con todos los vagones.
+function T.call(r, cars, held)
+    for _, c in ipairs(cars) do
+        if ok(c) then try("vagón suelto", forget, r, c, held); try("vagón llamado", called, r, c) end
+    end
 end
 
 -- Coloca cada vagón de esta vía en su lado. Los vagones enganchados cuelgan unos de otros: al mover

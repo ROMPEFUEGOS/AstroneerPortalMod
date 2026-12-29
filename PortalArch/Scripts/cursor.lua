@@ -14,6 +14,7 @@ local same = E.same
 local C = {}
 local NONE = { R = 0, G = 0, B = 0, A = 0 }
 local MARGIN = 500
+local CLICKABLE = 4 -- canal «clickable» del juego: hay cosas, como los vagones, que el de visibilidad no ve
 local saved        -- lo que hay que devolver
 local fired = false -- ¿llegó el aviso tardío del fotograma anterior? Sin él no se podría devolver la cámara
 local check        -- dónde tiene que haber dado el juego en el fotograma anterior
@@ -54,7 +55,7 @@ end
 
 function C.trace(world, from, to, ignore)
     local hit = {}
-    if static("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(world, from, to, 0, false, ignore, 0, hit, true, NONE, NONE, 0) then
+    if static("/Script/Engine.Default__KismetSystemLibrary"):LineTraceSingle(world, from, to, CLICKABLE, false, ignore, 0, hit, true, NONE, NONE, 0) then
         return vec(hit.ImpactPoint)
     end
 end
@@ -169,10 +170,10 @@ function C.drop() restore(false); beyond.drop(); check, S.through = nil, nil end
 local function boarded(pc, seated)
     local p = lastP
     if not seated or not p then return end
-    lastP = nil
-    if os.clock() - lastAt > 1 or not ok(p.arch) or not ok(p.other.arch) then return end
+    if os.clock() - lastAt > 2 or not ok(p.arch) or not ok(p.other.arch) then lastP = nil; return end
     local at = loc(pc.Pawn)
-    if G.dist(at, p.other.frame.O) > G.dist(at, p.frame.O) then return end
+    if G.dist(at, p.other.frame.O) > G.dist(at, p.frame.O) then return end -- el asiento aún no lo ha llevado
+    lastP = nil
     crossing.turnPlayer(pc, p, p.other)
     log("cursor: el jugador se monta al otro lado")
 end

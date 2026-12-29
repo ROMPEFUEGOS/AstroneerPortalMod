@@ -417,7 +417,7 @@ do
     car.pos = G.v(1200, 0, 0); step()
     check(G.dist(car.pos, G.v(1e6, 1000, 0)) < 1, "el vagón parado no se va al otro lado")
     check(d.TargetSlot.Component == post and d.DistanceFromTargetPost == 0, "y sigue apuntando a su poste")
-    d.CurrentRailConnectionID = -1; step(3); d.CurrentRailConnectionID = 21
+    d.CurrentRailConnectionID = -1; step(1); d.CurrentRailConnectionID = 21
     car.pos = G.v(1200, 0, 0); step()
     check(car.pos.X == 1200, "si se quita y se pone en otro sitio, se queda donde se ponga")
     d.CurrentRailConnectionID = -1; step(3); d.CurrentRailConnectionID = 21
@@ -851,7 +851,9 @@ do
     pc.GetComponentByClass = function() return tool end
     pc.GrabbedCable, pc.CachedMoveDirection, pc.CurrentCursorHit = false, G.v(0, 0, 0), { ImpactPoint = G.v(0, 0, 0) }
     local ground, block = G.v(1e6, 400, 0), false
-    statics.LineTraceSingle = function(_, _, from, to, _, _, _, _, hit)
+    local channel
+    statics.LineTraceSingle = function(_, _, from, to, ch, _, _, _, hit)
+        channel = ch
         if from.X < 5e5 then hit.ImpactPoint = to; return block end
         if G.dist(from, ground) > G.dist(from, to) then return false end
         hit.ImpactPoint = ground
@@ -867,6 +869,7 @@ do
     local yaw = pov.Rotation.Yaw % 360
     check(pov.Location.X > 9e5 and math.abs(pov.Location.Y - 1) < 1 and math.abs(yaw - 90) < 1e-3, "la cámara sale por el otro portal mirando hacia fuera")
     check(pcm.PendingViewTarget.Target == rig and tool.MaxDistance > 9e5 and tool.MaxDistance < 1.1e6, "el alcance llega justo hasta allí")
+    check(channel == 4, "mira por el canal del cursor del juego: el de visibilidad no ve los vagones")
     check(item.pos.X > 9e5, "lo que lleva en la mano pasa con el cursor")
     check(tool.PrimaryComponentTick.TickGroup == 0, "el cursor se calcula antes del aviso tardío")
     late()
@@ -930,7 +933,9 @@ do
     check(tool.MaxDistance == 1500 and tool.PrimaryComponentTick.TickGroup == 7, "y el alcance vuelve")
     local was, turn, hang = pawn.pos, pc.SetControlRotation, pawn.GetAttachParentActor
     pc.SetControlRotation = function() turns = turns + 1 end
-    pawn.pos, pawn.GetAttachParentActor = G.v(1e6, 800, 50), function() return car end
+    pawn.GetAttachParentActor = function() return car end
+    step(3); check(turns == 0, "mientras el asiento no lo lleva, no gira")
+    pawn.pos = G.v(1e6, 800, 50)
     step(3)
     check(turns == 1, "la mirada cruza con él una sola vez")
     pawn.pos, pawn.GetAttachParentActor, pc.SetControlRotation = was, hang, turn

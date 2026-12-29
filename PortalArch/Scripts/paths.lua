@@ -206,7 +206,6 @@ local function settle(pc)
 end
 
 function P.tick(pc)
-    trains.frame = trains.frame + 1
     local busy = false
     for _, r in ipairs(S.paths) do
         if ok(r.native) then
@@ -215,7 +214,7 @@ function P.tick(pc)
                 if not r.told then r.told = true; log("%s %d: el juego recalculó la curva; repuesta", r.kind.name, r.id) end
                 setNative(r)
             end
-            if r.kind.cars then trains.call(r, S.cars[r.kind.id] or {}) end
+            if r.kind.cars then trains.call(r, S.cars[r.kind.id] or {}, pc.Pawn.HeldItem) end
             local group = r.kind.cars and carsOn(r) or {}
             if #group > 0 then busy = true; moveCars(pc, r, group) end
         end
