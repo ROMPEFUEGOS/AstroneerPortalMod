@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Instala UE4SS v4.0.0 + PortalArch en ASTRONEER (Steam/Proton). Con --uninstall lo quita.
-# ASTRO_DIR y ASTRO_SAVED permiten indicar otras rutas.
+# También sirve para actualizar. ASTRO_DIR y ASTRO_SAVED permiten indicar otras rutas, y REPAK, dónde está repak.
 set -euo pipefail
 export LC_ALL=C
 HERE="$(cd "$(dirname "$0")" && pwd)"
-STEAMAPPS="${STEAMAPPS:-$HOME/.steam/debian-installation/steamapps}"
+if [ -z "${STEAMAPPS:-}" ]; then
+  for d in "$HOME/.steam/debian-installation" "$HOME/.steam/steam" "$HOME/.local/share/Steam" "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"; do
+    STEAMAPPS="$d/steamapps"
+    [ -d "$STEAMAPPS/common/ASTRONEER" ] && break
+  done
+fi
 GAME="${ASTRO_DIR:-$STEAMAPPS/common/ASTRONEER}"
 SAVED="${ASTRO_SAVED:-$STEAMAPPS/compatdata/361420/pfx/drive_c/users/steamuser/AppData/Local/Astro/Saved}"
 BIN="$GAME/Astro/Binaries/Win64"
@@ -12,7 +17,7 @@ URL=https://github.com/UE4SS-RE/RE-UE4SS/releases/download/v4.0.0/UE4SS_v4.0.0.z
 SHA=251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45
 MARK="$BIN/ue4ss/.instalado-por-PortalArch"
 
-[ -f "$BIN/Astro-Win64-Shipping.exe" ] || { echo "No encuentro el juego en $GAME" >&2; exit 1; }
+[ -f "$BIN/Astro-Win64-Shipping.exe" ] || { echo "No encuentro el juego en $GAME. Indica su carpeta con ASTRO_DIR=... (y las partidas con ASTRO_SAVED=...)" >&2; exit 1; }
 # Linux recorta el nombre del proceso a 15 caracteres.
 if pgrep -x 'Astro-Win64-Shi|Astro[.]exe' >/dev/null; then echo "Cierra ASTRONEER antes de continuar" >&2; exit 1; fi
 
@@ -30,12 +35,23 @@ if [ "${1:-}" = --uninstall ]; then
   echo "Desinstalado."; exit 0
 fi
 
-# El .pak lleva copias de listas del juego: tiene que ser de la misma versión.
+[ -d "$SAVED/SaveGames" ] || { echo "No encuentro las partidas en $SAVED. Indica su carpeta con ASTRO_SAVED=..." >&2; exit 1; }
+
+# El objeto del catálogo se genera con los datos de esta copia del juego. Lleva copias de sus listas, así que se
+# rehace cuando cambia el juego o el generador.
 PAKS="$GAME/Astro/Content/Paks"
-[ -f "$HERE/dist/PortalArch_P.pak" ] && [ -f "$HERE/dist/version.txt" ] || {
-  echo "Falta dist/PortalArch_P.pak: genéralo desde tu copia del juego (README, «Instalación»)" >&2; exit 1; }
-[ "$(cat "$HERE/dist/version.txt")" = "$(stat -c %s "$PAKS/pakchunk0-WindowsNoEditor.pak")" ] || {
-  echo "El juego se ha actualizado: hay que regenerar dist/PortalArch_P.pak con pak/build.py" >&2; exit 1; }
+ORIG="$PAKS/pakchunk0-WindowsNoEditor.pak"
+STAMP="$(stat -L -c %s "$ORIG") $(cat "$HERE/pak/build.py" "$HERE/pak/uasset.py" | sha256sum | cut -c1-16)"
+if [ ! -f "$HERE/dist/PortalArch_P.pak" ] || [ "$(cat "$HERE/dist/version.txt" 2>/dev/null)" != "$STAMP" ]; then
+  REPAK="${REPAK:-$(command -v repak || true)}"
+  [ -n "$REPAK" ] && [ -x "$REPAK" ] || {
+    echo "Hace falta repak (https://github.com/trumank/repak/releases). Si no está en el PATH: REPAK=/ruta/a/repak ./install.sh" >&2; exit 1; }
+  echo "Generando el objeto Portal XL desde tu copia del juego..."
+  mkdir -p "$HERE/dist"
+  python3 "$HERE/pak/build.py" "$REPAK" "$ORIG" "$HERE/dist/PortalArch_P.pak.tmp" || { echo "No se ha podido generar: puede que esta versión del juego no sea compatible" >&2; exit 1; }
+  mv "$HERE/dist/PortalArch_P.pak.tmp" "$HERE/dist/PortalArch_P.pak"
+  echo "$STAMP" > "$HERE/dist/version.txt"
+fi
 
 BACK="$HERE/backups/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$BACK"
