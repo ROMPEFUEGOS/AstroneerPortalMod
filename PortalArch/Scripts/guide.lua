@@ -118,10 +118,11 @@ function M.tick(pc)
         S.nextPosts = now + 1
         for _, kind in ipairs(K.list) do S.posts[kind.id] = all(kind.post) end
     end
+    -- Con un poste en la mano la guía lo sigue de cerca; sin él basta con mirar de vez en cuando.
+    if now < S.nextGuide then return end
     local held = false
     for _, kind in ipairs(K.list) do held = held or anyHeld(S.posts[kind.id]) end
-    if not held and now < S.nextGuide then return end
-    S.nextGuide = now + 0.2
+    S.nextGuide = now + (held and 0.03 or 0.2)
     local best
     for _, kind in ipairs(K.list) do
         local net = #S.posts[kind.id] > 0 and K.networkOf(kind)
@@ -129,7 +130,7 @@ function M.tick(pc)
             local x, go = look(kind, net, now)
             if go then
                 show(pc:GetWorld(), kind, net, x.p, x.pick)
-                joiner.unite(pc, kind, x.p, x.pick)
+                if joiner.unite(pc, kind, x.p, x.pick) == "ocupado" then tried[placeKey(kind, x.pick.a.actor, x.pick.b.actor)] = now + 5 end
                 return
             end
             if x and (not best or x.held and not best.held) then best = x end

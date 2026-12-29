@@ -17,7 +17,9 @@ end
 function M.parts(root, out)
     if not ok(root) then return out end
     if root:IsA(static("/Script/Engine.PrimitiveComponent")) then out[#out + 1] = root end
-    root.AttachChildren:ForEach(function(_, c) M.parts(c:get(), out) end)
+    -- Por índice: el juego quita trozos de terreno mientras se recorren, y ForEach falla con los ya borrados.
+    local kids = root.AttachChildren
+    for i = 1, #kids do M.parts(kids[i], out) end
     return out
 end
 
@@ -29,17 +31,55 @@ local function captureOnly(root, on)
     return n
 end
 
+-- El terreno son miles de trozos y repasarlo de golpe da un tirón: cada fotograma se miran unos pocos.
+-- Los nuevos se añaden al final, y esos se miran enseguida.
+local STEP, HURRY = 60, 400 -- «HURRY»: mientras no se ve nada aún
+local function mark(c)
+    if ok(c) and c:IsA(static("/Script/Engine.PrimitiveComponent")) and not c.bVisibleInSceneCaptureOnly then
+        c:SetVisibleInSceneCaptureOnly(true)
+        lit.new = true
+    end
+end
+
+local function sweep(root, step)
+    local top = root.AttachChildren
+    local count = #top
+    for i = math.max(1, (lit.count or 0) + 1), count do for _, c in ipairs(M.parts(top[i], {})) do mark(c) end end
+    lit.count = count
+    lit.walk = lit.walk or { { root, 0 } }
+    for _ = 1, step do
+        local at = lit.walk[#lit.walk]
+        if not at then break end
+        at[2] = at[2] + 1
+        local kids = ok(at[1]) and at[1].AttachChildren
+        if not kids or at[2] > #kids then table.remove(lit.walk)
+        else
+            local c = kids[at[2]]
+            mark(c)
+            if ok(c) and #c.AttachChildren > 0 then lit.walk[#lit.walk + 1] = { c, 0 } end
+        end
+    end
+    if #lit.walk > 0 then return false end
+    lit.walk = nil
+    return true
+end
+
 local function skies(planet) return { planet.LowRezClouds, planet.AtmostphericFeatures } end
 
 function M.light(planet)
     if lit and not same(lit.planet, planet) then M.dim() end
     local volume, now = planet.PlanetaryVoxelVolume, os.clock()
-    if lit and now < lit.next and volume:IsVisible() then return end
     local first = not lit
-    lit = lit or { planet = planet }
-    lit.next = now + 1 -- el terreno crea trozos nuevos
+    lit = lit or { planet = planet, next = 0 }
     -- Primero se marcan y luego se muestran, para que no asomen en la vista normal.
-    local n = captureOnly(volume, true)
+    local seen = volume:IsVisible()
+    if seen and now < lit.next then return end
+    if first then lit.count = #volume.AttachChildren end -- estos los mira el repaso, por partes
+    if not sweep(volume, seen and not lit.fresh and STEP or HURRY) then lit.fresh = lit.fresh or first; return end
+    lit.fresh = nil
+    lit.next = now + 0.5 -- el terreno crea trozos nuevos
+    if seen and not lit.new then return end -- volver a mostrarlo todo da un tirón
+    lit.new = nil
     volume:SetVisibility(true, true)
     if S.cfg.farSky ~= false then
         for _, a in ipairs(skies(planet)) do
@@ -49,7 +89,7 @@ function M.light(planet)
             end
         end
     end
-    if first then log("terreno de %s a la vista del portal: %d trozos", planet:GetFName():ToString(), n) end
+    if not lit.told then lit.told = true; log("terreno de %s a la vista del portal: %d trozos sueltos", planet:GetFName():ToString(), lit.count) end
 end
 
 -- «here»: planeta donde está el jugador. Si es el que se enseñaba, se queda visible para todos.

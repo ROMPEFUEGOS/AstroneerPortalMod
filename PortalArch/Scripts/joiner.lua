@@ -16,7 +16,7 @@ local J = {}
 J.HELD = { [1] = true, [4] = true }
 local SLOTTED = 2
 
--- Ranuras libres delante de un portal. «alone»: el poste no tiene ninguna unión.
+-- Ranuras libres delante de un portal. «links»: las uniones que ya tiene el poste.
 local function openSlots(kind, p, posts, live)
     local out = {}
     for _, c in ipairs(posts) do
@@ -24,19 +24,19 @@ local function openSlots(kind, p, posts, live)
         local state = ok(o) and o:GetMotionState()
         local l = state and state ~= SLOTTED and G.toLocal(p.frame, loc(o))
         if l and l.X > 0 and G.len(l) < 5500 then
-            local id, taken, alone = o:GetAddress(), {}, true
+            local id, taken, links = o:GetAddress(), {}, {}
             for _, k in ipairs(live) do
                 if not k.guide then
                     local a, b = k.one:GetAddress() == id, k.two:GetAddress() == id
                     if a then taken[k.from.SlotName:ToString()] = true end
                     if b then taken[k.to.SlotName:ToString()] = true end
-                    if a ~= b then alone = false end
+                    if a ~= b then links[#links + 1] = k end
                 end
             end
             c[kind.slots]:ForEach(function(_, e)
                 local s = e:get()
                 if ok(s.Component) and not taken[s.SlotName:ToString()] then
-                    out[#out + 1] = { post = c, actor = o, id = id, alone = alone, held = J.HELD[state] or false,
+                    out[#out + 1] = { post = c, actor = o, id = id, links = links, held = J.HELD[state] or false,
                         at = paths.slotAt({ Component = s.Component, SlotName = s.SlotName }) }
                 end
             end)
@@ -51,8 +51,8 @@ local function better(state, score, best)
     return score < best.score
 end
 
--- Mejor unión posible a través del portal, con la curva en el espacio de p. Al menos un poste
--- tiene que estar sin uniones: al moverlo para unirlo perdería las que tuviera.
+-- Mejor unión posible a través del portal, con la curva en el espacio de p. Para unirlos hay que coger
+-- un poste, y pierde sus uniones: con una se puede rehacer (ver J.unite), con más no.
 function J.pairOf(kind, net, p, posts, live)
     local f, g, lim, best = p.frame, p.other.frame, K.limits(kind, net), nil
     local theirs = openSlots(kind, p.other, posts, live)
@@ -61,7 +61,7 @@ function J.pairOf(kind, net, p, posts, live)
     for _, a in ipairs(openSlots(kind, p, posts, live)) do
         for _, b in ipairs(theirs) do
             local state, score = G.fit(a.at, b.near, lim)
-            if state and a.id ~= b.id and (a.alone or b.alone) then
+            if state and a.id ~= b.id and (#a.links < 2 or #b.links < 2) then
                 local w, twist = G.link(a.at, b.near)
                 local curve = G.mapRail(w, function(v) return G.toLocal(f, v) end, function(v) return G.toLocal(f, G.add(f.O, v)) end)
                 local front = G.cut(curve)
@@ -178,12 +178,12 @@ end
 -- Si aun así el poste se ha enganchado a otro más cercano, esa unión cruzaría el espacio y le dejaría sin
 -- ranura. Se quita cogiendo y soltando el otro en su sitio, si no tiene más uniones que perder.
 -- Devuelve false mientras queda algo por soltar.
-function J.unhook(kind, net, actor, base)
+function J.unhook(kind, net, actor, base, beside)
     local live, clear = K.connections(kind, net), true
     for _, c in ipairs(live) do
         local mine = same(c.one, actor) and c.to or same(c.two, actor) and c.from
         local other = mine and mine.Component:GetOwner()
-        if other and not c.guide and not same(other, base) then
+        if other and not c.guide and not same(other, base) and not (beside and same(other, beside)) then
             local n = 0
             for _, x in ipairs(live) do if same(x.one, other) or same(x.two, other) then n = n + 1 end end
             log("%s %d de más con %s%s", kind.name, c.id, name(other), n > 1 and "; tiene otras uniones, no se toca" or "; se quita")
@@ -202,6 +202,21 @@ function J.unhook(kind, net, actor, base)
     return clear
 end
 
+-- El poste que se puede coger: mejor uno sin uniones. Si tiene una, no debe haber vagones en ella ni parados
+-- en el poste de al lado, y no puede ser otra que cruce un portal. Devuelve la unión, false si no se puede.
+local function linkOf(kind, side)
+    if #side.links == 0 then return nil end
+    local c = side.links[1]
+    if #side.links > 1 then return false end
+    for _, r in ipairs(S.paths) do if r.kind == kind and r.id == c.id then return false end end
+    for _, v in ipairs(kind.cars and all(kind.cars) or {}) do
+        local on = v:GetAttachParentActor()
+        if v.ReplicatedMovementData.CurrentRailConnectionID == c.id or ok(on) and (same(on, c.one) or same(on, c.two)) then return false end
+    end
+    return c
+end
+
+-- Devuelve "ocupado" si hay que esperar a que se aparte un vagón.
 function J.unite(pc, kind, p, pick)
     local net = K.networkOf(kind)
     if S.join or not p or not net then return end
@@ -210,12 +225,23 @@ function J.unite(pc, kind, p, pick)
     pick = pick or J.pairOf(kind, net, p, all(kind.post), K.connections(kind, net))
     if not pick then toast(pc, "Faltan " .. kind.posts .. " libres delante de cada portal"); return end
     if pick.state == "bad" then toast(pc, "Los " .. kind.posts .. " están demasiado lejos, demasiado cerca o mal orientados"); return end
-    -- Coger un poste suelta sus uniones: se mueve el que no tenga ninguna.
-    local near, far = pick.a.post, pick.b.post
-    if not pick.b.alone then near, far, p = far, near, p.other end
+    local near, far, link = pick.a.post, pick.b.post, linkOf(kind, pick.b)
+    if link ~= nil then
+        local other = linkOf(kind, pick.a)
+        if other == nil or link == false then near, far, p, link = far, near, p.other, other end
+    end
+    if link == false then toast(pc, "Aparta el tren de los " .. kind.posts .. " del portal para unirlos"); return "ocupado" end
     local actor, base, a, b = far:GetOwner(), near:GetOwner(), p.frame, p.other.frame
     local pos, rot = loc(actor), rotOf(actor)
     local ghost, turn = G.mapPoint(b, a, pos), G.mapRot(b, a, rot)
+    -- Un poste recién cogido se une por sus dos ranuras a la vez. Si tenía una unión, su vecino se lleva también
+    -- un momento a este lado, sin cogerlo para que conserve las demás, y las dos nacen juntas.
+    local beside = link and (same(link.one, actor) and link.two or link.one)
+    local bpos, brot = beside and loc(beside), beside and rotOf(beside)
+    local function lend(on)
+        if not beside or not ok(beside) then return end
+        if on then place(beside, G.mapPoint(b, a, bpos), G.mapRot(b, a, brot)) else place(beside, bpos, brot) end
+    end
 
     local arches = {}
     for _, x in ipairs({ p, p.other }) do
@@ -227,7 +253,7 @@ function J.unite(pc, kind, p, pick)
     local power, reach = dig.Intensity, net[kind.max]
     dig.Intensity = 0
     -- Aquí al lado puede haber otros postes sueltos, y el juego lo engancharía también a ellos.
-    net[kind.max] = math.min(reach, math.max(pick.dist, G.dist(ghost, loc(base))) + 200)
+    net[kind.max] = math.min(reach, math.max(pick.dist, G.dist(ghost, loc(base)), beside and G.dist(pos, bpos) or 0) + 200)
     log("unir %s: %s + %s, %.0f cm", kind.name, name(base), name(actor), G.dist(ghost, loc(base)))
     local t0, dropped, done, built, had, profile = os.clock(), false, nil, nil, nil, nil
     local function finish()
@@ -238,14 +264,17 @@ function J.unite(pc, kind, p, pick)
     S.abort = function()
         finish()
         if done or not ok(actor) then return end
+        lend(false)
         place(actor, pos, rot)
         if not dropped then far:HandleDropped(actor:K2_GetRootComponent(), pos, b.U) end
         log("unión cortada a medias: poste devuelto")
     end
-    local real = try("apuntar poste", channel.spotOf, actor)
+    local real, breal = try("apuntar poste", channel.spotOf, actor), beside and try("apuntar poste", channel.spotOf, beside)
     far:HandlePickedUp(true)
     place(actor, ghost, turn)
+    lend(true)
     try("apuntar poste", remember, kind, real, rot, try("apuntar poste", channel.spotOf, actor))
+    if beside then try("apuntar poste", remember, kind, breal, brot, try("apuntar poste", channel.spotOf, beside)) end
 
     S.join = function()
         local t = os.clock() - t0
@@ -263,6 +292,7 @@ function J.unite(pc, kind, p, pick)
         if not dropped and t > 0.5 then
             dropped = true
             place(actor, ghost, turn)
+            lend(true)
             far:HandleDropped(actor:K2_GetRootComponent(), ghost, a.U)
         end
         if c and not c.guide then built = built or t end
@@ -270,6 +300,7 @@ function J.unite(pc, kind, p, pick)
             done = t
             log("%s creada a los %.2f s, cerrada a los %.2f s", kind.name, built or -1, t)
             sp = c and not c.guide and sp
+            lend(false)
             place(actor, pos, rot)
             if sp then
                 p.link.rails = p.link.rails or {}
@@ -277,8 +308,13 @@ function J.unite(pc, kind, p, pick)
                 S.saveLinks()
                 S.nextScan = 0
             end
+            if beside then
+                -- El tramo de al lado se ha dibujado en este lado: al soltar el poste en su sitio se recalcula.
+                far:HandleDropped(actor:K2_GetRootComponent(), pos, b.U)
+                log("%s con %s: %s", kind.name, name(beside), K.linked(kind, net, beside, actor) and "conservada" or "perdida")
+            end
             bring(kind, net, ghost, a, b)
-            local clear = try("uniones de más", J.unhook, kind, net, actor, base)
+            local clear = try("uniones de más", J.unhook, kind, net, actor, base, beside)
             if clear == false then net[kind.max] = net[kind.min] else net[kind.max] = reach end
             toast(pc, sp and kind.done or "El juego no ha creado la unión")
         end

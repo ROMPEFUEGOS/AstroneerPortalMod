@@ -379,11 +379,38 @@ end
 
 ---------------------------------------------------------------- con el jugador a bordo
 
+-- Las balizas del juego (la del astronauta, la nave, las que se colocan) se encienden y crecen si el jugador
+-- está lejos. Mientras se le finge en otro sitio lo harían todas: se apunta cómo estaban y se dejan igual.
+local marks, nextMarks = {}, 0
+local function beacons()
+    if os.clock() >= nextMarks then marks, nextMarks = E.all("BeaconBase"), os.clock() + 5 end
+    local out = {}
+    for _, b in ipairs(marks) do
+        if ok(b) then
+            for _, c in ipairs({ b.IndicatorLineComponent, b.IconRootComponent }) do
+                if ok(c) then out[#out + 1] = { c = c, on = c.bVisible, size = vec(c.RelativeScale3D), at = vec(c.RelativeLocation) } end
+            end
+        end
+    end
+    return out
+end
+
+local function calm(list)
+    for _, m in ipairs(list or {}) do
+        if ok(m.c) then
+            if m.c.bVisible ~= m.on then m.c:SetVisibility(m.on, true) end
+            if G.dist(vec(m.c.RelativeScale3D), m.size) > 0.01 then m.c:SetRelativeScale3D(m.size) end
+            if G.dist(vec(m.c.RelativeLocation), m.at) > 0.1 then m.c:K2_SetRelativeLocation(m.at, false, {}, true) end
+        end
+    end
+end
+
 -- Devuelve al jugador a su asiento. Si justo se ha bajado, el juego lo ha dejado junto al poste.
 local function seat()
     local l = S.lent
     S.lent = nil
     if l and ok(l.pc) then l.pc:SetActorTickEnabled(true) end
+    if l then try("balizas", calm, l.marks) end
     if not l or not ok(l.pawn) then return end
     if same(l.pawn:GetAttachParentActor(), l.seat) then l.pawn:K2_SetActorRelativeLocation(l.rel, false, {}, true)
     elseif G.dist(loc(l.pawn), l.fake) < G.dist(loc(l.pawn), l.pos) then place(l.pawn, l.pos, rotOf(l.pawn)) end
@@ -418,7 +445,7 @@ function T.escort(pc)
     local me, rel = loc(pc.Pawn), pc.Pawn.RootComponent.RelativeLocation
     if G.dist(loc(post), me) < AWAY then return end
     local fake = G.add(loc(post), G.mul(vec(post:GetActorUpVector()), 300))
-    S.lent = { pawn = pc.Pawn, pc = pc, seat = chair, rel = { X = rel.X, Y = rel.Y, Z = rel.Z }, pos = me, fake = fake }
+    S.lent = { pawn = pc.Pawn, pc = pc, seat = chair, rel = { X = rel.X, Y = rel.Y, Z = rel.Z }, pos = me, fake = fake, marks = try("balizas", beacons) }
     late.run(pc:GetWorld(), function() try("asiento", seat) end)
     pc:SetActorTickEnabled(false) -- si no, creería que ha cambiado de planeta y ocultaría el suelo de este
     pc.Pawn:K2_SetActorLocation(fake, false, {}, true)

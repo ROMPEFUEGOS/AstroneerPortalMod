@@ -83,7 +83,7 @@ local pl = {}
 local function part(kids)
     local c = obj({ bVisibleInSceneCaptureOnly = false, vis = false })
     c.IsA = function() return true end
-    c.AttachChildren = { ForEach = function(_, f) for i, k in ipairs(kids or {}) do f(i, { get = function() return k end }) end end }
+    c.AttachChildren = kids or {}
     c.IsVisible = function() return c.vis end
     c.SetVisibility = function(_, on) c.vis = on; for _, k in ipairs(kids or {}) do k.vis = on end end
     c.SetVisibleInSceneCaptureOnly = function(_, on) c.bVisibleInSceneCaptureOnly = on end
@@ -279,6 +279,19 @@ check(A.ClickableComponent.Unmovable, "fijado no se puede arrancar")
 local far = pl[B]
 check(far.chunk.vis and far.chunk.bVisibleInSceneCaptureOnly, "enseña el terreno del otro planeta solo a la cámara")
 check(not far.cloud.bHidden, "y sus nubes")
+do -- trozos que nacen mientras se enseña: uno suelto y otro colgado de uno que ya estaba
+    local kids, base = far.PlanetaryVoxelVolume.AttachChildren, far.chunk
+    local new, deep = { vis = false }, { vis = false }
+    for _, c in ipairs({ new, deep }) do
+        c.IsValid, c.IsA, c.AttachChildren = function() return true end, function() return true end, {}
+        c.SetVisibleInSceneCaptureOnly = function(_, on) c.bVisibleInSceneCaptureOnly = on end
+    end
+    kids[#kids + 1] = new
+    base.AttachChildren[#base.AttachChildren + 1] = deep
+    step(120)
+    check(new.bVisibleInSceneCaptureOnly and new.vis and deep.bVisibleInSceneCaptureOnly, "los trozos nuevos también")
+    table.remove(kids); table.remove(base.AttachChildren)
+end
 check(not pl[A].chunk.bVisibleInSceneCaptureOnly, "sin tocar el planeta del jugador")
 onShot = function() calls.sky = far.sky.at.Z end
 step(); onShot = nil
@@ -320,9 +333,9 @@ posts[1].state, posts[2].state = 1, 3; clock = clock + 1.1; step()
 local g1, g2 = spawned[#spawned - 1], spawned[#spawned]
 check(not g1.dead and not g2.dead and G.dist(g2.pos, G.v(1e6, 0, 0)) < 200, "con un poste en la mano enseña la vía a los dos lados")
 check(calls.tint == 1, "color de válida")
-posts[1].pos = G.v(3300, 0, 0); step(); check(calls.tint == 2, "color de larga")
-posts[1].pos = G.v(4200, 0, 0); step(); check(calls.tint == 3, "color de demasiado lejos")
-posts[1].pos = G.v(1200, 0, 0); step(); check(calls.tint == 1 and not g1.dead, "vuelve a valer sin rehacerla")
+posts[1].pos = G.v(3300, 0, 0); step(3); check(calls.tint == 2, "color de larga")
+posts[1].pos = G.v(4200, 0, 0); step(3); check(calls.tint == 3, "color de demasiado lejos")
+posts[1].pos = G.v(1200, 0, 0); step(3); check(calls.tint == 1 and not g1.dead, "vuelve a valer sin rehacerla")
 local before = #spawned
 posts[1].state = 3 -- al soltarlo se une solo
 for _ = 1, 150 do step() end
@@ -600,6 +613,52 @@ do
     clock = clock + 1; step(2)
     check(downs == 1 and G.dist(near.pos, G.v(2500, 900, 0)) < 1, "y se queda donde estaba")
     net.ReplicatedRailConnections = was
+end
+-- Los dos postes con un tramo a su lado: al unirlos se coge uno, y su vecino lo acompaña para no perder ese tramo.
+do
+    local K, J, ST2 = require("kinds"), require("joiner"), require("state")
+    for _, a in ipairs(posts) do a.state = 3 end
+    local free = { ToString = function() return "RailSlotTwo" end }
+    local home1 = posts[1].pos
+    local side, other = actor("Vecino1", G.v(5000, 0, 0)), actor("Vecino2", G.v(1e6, 5000, 0))
+    local cs, co = obj({ GetOwner = function() return side end }), obj({ GetOwner = function() return other end })
+    local function conn(id, x, y) return { ConnectionId = id, bIsIndicator = false, PostOneSlot = { Component = x, SlotName = free }, PostTwoSlot = { Component = y, SlotName = free } } end
+    conns[1], conns[2] = conn(31, comps[1], cs), conn(32, comps[2], co)
+    local dropped2, picked, bothHere = {}, {}, nil
+    local keep = { comps[1].HandleDropped, comps[1].HandlePickedUp, comps[2].HandleDropped, comps[2].HandlePickedUp }
+    for i = 1, 2 do
+        comps[i].HandlePickedUp = function() picked[#picked + 1] = i; for k = #conns, 1, -1 do if conns[k].ConnectionId == 30 + i then table.remove(conns, k) end end end
+        comps[i].HandleDropped = function()
+            dropped2[#dropped2 + 1] = i
+            local mate = i == 1 and side or other
+            if #dropped2 == 1 then
+                bothHere = G.dist(posts[1].pos, posts[2].pos) < 5000 and G.dist(posts[i].pos, mate.pos) < 5000
+                native:SetStartAndEnd(posts[2].pos, G.v(1, 0, 0), posts[1].pos, G.v(1, 0, 0))
+                conns[#conns + 1] = conn(41, comps[2], comps[1]); conns[#conns].PostOneSlot.SlotName, conns[#conns].PostTwoSlot.SlotName = slotName, slotName
+                conns[#conns + 1] = conn(42, comps[i], i == 1 and cs or co)
+            end
+        end
+    end
+    local p1 = ST2.portals[1].side == "a" and ST2.portals[1] or ST2.portals[2]
+    p1.link.rails = nil
+    -- Un vagón en el tramo del poste B: se coge el A. Si hay vagones en los dos, se espera.
+    local railCars = cars
+    local function wagon(id) local w = actor("V" .. id, G.v(0, 0, 0)); w.ReplicatedMovementData = { CurrentRailConnectionID = id }; w.GetAttachParentActor = function() return nil end; return w end
+    cars = { wagon(31), wagon(32) }
+    check(J.unite(pc, K.byId.rail, p1) == "ocupado" and #picked == 0 and not ST2.join, "con vagones en los dos tramos espera")
+    cars = { wagon(32) }
+    J.unite(pc, K.byId.rail, p1)
+    check(picked[1] == 1 and #picked == 1, "coge el del tramo vacío")
+    for _ = 1, 400 do if ST2.join then step() end end
+    check(bothHere, "su vecino está con él al unirse")
+    check(G.dist(side.pos, G.v(5000, 0, 0)) < 1 and G.dist(posts[1].pos, home1) < 1 and #dropped2 == 2, "y los dos vuelven a su sitio")
+    local ids = {}; for _, c in ipairs(conns) do ids[c.ConnectionId] = true end
+    check(ids[41] and ids[42] and ids[32], "quedan la del portal y los dos tramos")
+    cars = railCars
+    for k in pairs(conns) do conns[k] = nil end
+    comps[1].HandleDropped, comps[1].HandlePickedUp, comps[2].HandleDropped, comps[2].HandlePickedUp = table.unpack(keep)
+    clock = clock + 3; step(2)
+    for _, a in ipairs(posts) do a.state = 2 end
 end
 conns[1] = nil; clock = clock + 3; step()
 posts[2].pos, state_.born = ghost, clock; clock = clock + 3; step()
