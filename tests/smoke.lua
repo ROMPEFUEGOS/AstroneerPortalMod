@@ -756,13 +756,13 @@ statics.SphereOverlapActors = nil; clock = clock + 1; step()
 
 -- El cursor pasa por el portal: durante el cálculo del juego la cámara está a la salida y luego vuelve.
 do
-    local rig, tool = actor("Brazo de camara", G.v(0, 0, 0)), obj({ MaxDistance = 1500, SmallItemMaxDistance = 1200, MaxInteractionWidgetDistance = 900, ToolActive = false })
+    local rig, tool = actor("Brazo de camara", G.v(0, 0, 0)), obj({ MaxDistance = 1500, SmallItemMaxDistance = 1200, MaxInteractionWidgetDistance = 900, ToolActive = obj(), PrimaryComponentTick = { TickGroup = 7 } })
     local pcm, comp = pc.PlayerCameraManager, pc.GetComponentByClass
     pcm.ViewTarget, pcm.PendingViewTarget = { Target = rig }, {}
     local pov = { Location = G.v(800, 0, 250), Rotation = { Pitch = -10, Yaw = 180, Roll = 0 } }
     pcm.CameraCachePrivate = { POV = pov }
     pc.GetComponentByClass = function() return tool end
-    pc.GrabbedCable, pc.CachedMoveDirection, pc.CurrentCursorHit = false, G.v(0, 0, 0), { ImpactPoint = G.v(0, 0, 0) }
+    pc.GrabbedCable, pc.CurrentCursorHit = false, { ImpactPoint = G.v(0, 0, 0) }
     local ground, block = G.v(1e6, 400, 0), false
     statics.LineTraceSingle = function(_, _, from, to, _, _, _, _, hit)
         if from.X < 5e5 then hit.ImpactPoint = to; return block end
@@ -781,8 +781,9 @@ do
     check(pov.Location.X > 9e5 and math.abs(pov.Location.Y - 1) < 1 and math.abs(yaw - 90) < 1e-3, "la cámara sale por el otro portal mirando hacia fuera")
     check(pcm.PendingViewTarget.Target == rig and tool.MaxDistance > 9e5 and tool.MaxDistance < 1.1e6, "el alcance llega justo hasta allí")
     check(item.pos.X > 9e5, "lo que lleva en la mano pasa con el cursor")
+    check(tool.PrimaryComponentTick.TickGroup == 0, "el cursor se calcula antes del aviso tardío")
     late()
-    check(pov.Location.X == 800 and pov.Rotation.Yaw == 180 and tool.MaxDistance == 1500 and tool.SmallItemMaxDistance == 1200 and not pcm.PendingViewTarget.Target, "antes de dibujar todo vuelve a su sitio")
+    check(pov.Location.X == 800 and pov.Rotation.Yaw == 180 and tool.MaxDistance == 1500 and tool.SmallItemMaxDistance == 1200 and tool.PrimaryComponentTick.TickGroup == 7 and not pcm.PendingViewTarget.Target, "antes de dibujar todo vuelve a su sitio")
     local moves, put_ = 0, item.K2_SetActorLocationAndRotation
     item.K2_SetActorLocationAndRotation = function(...) moves = moves + 1; put_(...) end
     clock = clock + 1; step(); late(); check(item.pos.X > 9e5 and moves == 0, "sigue al otro lado mientras se apunta por el portal, sin ir y venir")
@@ -791,8 +792,7 @@ do
     looking = G.v(-400, 0, 0)
     local function untouched(what) step(); check(pov.Location.X == 800 and tool.MaxDistance == 1500, what); late() end
     step(); late()
-    pc.CachedMoveDirection = G.v(1, 0, 0); untouched("andando no se toca la cámara"); pc.CachedMoveDirection = G.v(0, 0, 0)
-    tool.ToolActive = obj(); untouched("con la herramienta de terreno tampoco"); tool.ToolActive = false
+    pc.ToolActiveItem = obj(); untouched("con la herramienta de terreno tampoco"); pc.ToolActiveItem = nil
     pc.GrabbedCable = obj(); untouched("ni con un cable, que ya tiene su guía"); pc.GrabbedCable = false
     block = true; untouched("si hay algo delante del portal, manda eso"); block = false
     ground = G.v(1e6, 1800, 0); untouched("más allá del alcance normal no llega"); ground = G.v(1e6, 400, 0)

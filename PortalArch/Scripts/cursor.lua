@@ -66,7 +66,7 @@ local function restore(inTime)
     local s = saved
     saved = nil
     if not s then return end
-    if ok(s.tool) then s.tool.MaxDistance, s.tool.SmallItemMaxDistance, s.tool.MaxInteractionWidgetDistance = s.max, s.small, s.widget end
+    if ok(s.tool) then s.tool.PrimaryComponentTick.TickGroup = s.group; s.tool.MaxDistance, s.tool.SmallItemMaxDistance, s.tool.MaxInteractionWidgetDistance = s.max, s.small, s.widget end
     if not ok(s.pcm) then return end
     s.pcm.PendingViewTarget.Target = nil
     if inTime then
@@ -82,7 +82,8 @@ local function shift(pc, tool, p, from, hit)
     local v = pcm.CameraCachePrivate.POV
     local r = v.Rotation
     local rot = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll }
-    saved = { pcm = pcm, tool = tool, at = vec(v.Location), rot = rot, max = tool.MaxDistance, small = tool.SmallItemMaxDistance, widget = tool.MaxInteractionWidgetDistance }
+    saved = { pcm = pcm, tool = tool, at = vec(v.Location), rot = rot, max = tool.MaxDistance, small = tool.SmallItemMaxDistance, widget = tool.MaxInteractionWidgetDistance, group = tool.PrimaryComponentTick.TickGroup }
+    tool.PrimaryComponentTick.TickGroup = 0 -- el cursor se calcula al final del fotograma: se adelanta a antes del aviso tardío
     local to = G.mapRot(p.frame, p.other.frame, rot)
     v.Location.X, v.Location.Y, v.Location.Z = from.X, from.Y, from.Z
     v.Rotation.Pitch, v.Rotation.Yaw, v.Rotation.Roll = to.Pitch, to.Yaw, to.Roll
@@ -91,12 +92,6 @@ local function shift(pc, tool, p, from, hit)
     local far = G.dist(loc(pc.Pawn), hit) + MARGIN
     tool.MaxDistance, tool.SmallItemMaxDistance, tool.MaxInteractionWidgetDistance = far, far, far
     return true
-end
-
--- La dirección al caminar sale de la misma cámara: andando no se puede tocar.
-local function walking(pc)
-    local m = pc.CachedMoveDirection
-    return m and m.X and G.len(vec(m)) > 0.01
 end
 
 -- Portal por el que pasa el cursor, si al otro lado hay algo al alcance.
@@ -143,7 +138,7 @@ function C.tick(pc)
     S.through, fired = nil, false
     local pawn = pc.Pawn
     local tool = S.cfg.cursor ~= false and not S.join and not ok(pawn:GetAttachParentActor()) and pc:GetComponentByClass(static("/Script/Astro.MultiTool"))
-    local stop = not ok(tool) and "sin multiherramienta" or ok(tool.ToolActive) and "herramienta en la mano" or ok(pc.GrabbedCable) and "cable en la mano" or walking(pc) and "andando"
+    local stop = not ok(tool) and "sin multiherramienta" or ok(pc.ToolActiveItem) and "herramienta en la mano" or ok(pc.GrabbedCable) and "cable en la mano"
     if stop then because(stop) else
         local p, from, hit = aim(pc, tool)
         if p then
