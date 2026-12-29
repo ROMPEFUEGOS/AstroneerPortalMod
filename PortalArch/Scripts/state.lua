@@ -21,6 +21,7 @@ function S.reset()
     S.paths = {}   -- vías y andamios que atraviesan un portal
     S.tethers = {} -- cables de anclaje que atraviesan un portal
     S.cables = {}  -- cables eléctricos y de automatización que atraviesan un portal
+    S.trips = {}   -- trenes que lleva el mod rodando hasta el poste que los llama
     S.loose = {}   -- objetos sueltos en movimiento cerca de un portal
     S.arms = {}    -- brazos automáticos con sus zonas de recoger y dejar
     S.failed, S.posts, S.cars, S.spawned, S.nets = {}, {}, {}, {}, {}

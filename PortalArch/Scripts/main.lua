@@ -9,6 +9,7 @@ local channel = require("channel")
 local portal = require("portal")
 local crossing = require("crossing")
 local paths = require("paths")
+local trains = require("trains")
 local joiner = require("joiner")
 local guide = require("guide")
 local tethers = require("tethers")
@@ -53,6 +54,7 @@ end
 local function tick()
     E.runLater()
     late.begin()
+    trains.back()
     if S.join and not try("unir", function() S.join(); return true end) and S.abort then try("cortar unión", S.abort) end
     local pc = player()
     if not pc or not ok(pc.Pawn) then return end
@@ -78,6 +80,7 @@ local function tick()
     for _, p in ipairs(S.portals) do portal.solid(p, not p.open and not p.loose and not S.join) end
     try("vista", view.tick, pc, vec(pc.PlayerCameraManager:GetCameraLocation()))
     try("cursor", cursor.tick, pc)
+    try("a bordo", trains.escort, pc)
 end
 
 ---------------------------------------------------------------- teclas

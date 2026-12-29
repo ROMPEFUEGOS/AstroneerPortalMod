@@ -181,7 +181,7 @@ end
 local function carsOn(r)
     local out = {}
     for _, c in ipairs(S.cars[r.kind.id] or {}) do
-        if ok(c) and c.ReplicatedMovementData.CurrentRailConnectionID == r.id then out[#out + 1] = c end
+        if ok(c) and c.ReplicatedMovementData.CurrentRailConnectionID == r.id and not trains.riding(c) then out[#out + 1] = c end
     end
     return out
 end

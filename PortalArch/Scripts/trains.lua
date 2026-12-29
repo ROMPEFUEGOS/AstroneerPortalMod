@@ -6,6 +6,7 @@
 local crossing = require("crossing")
 local K = require("kinds")
 local C = require("curves")
+local late = require("late")
 local G = require("geom")
 local S = require("state")
 local E = require("engine")
@@ -121,24 +122,47 @@ local function steady(r, c)
     r.rest[key].seen = r.rest[key].seen + 1 -- un tirón largo de un solo fotograma no es estar parado
 end
 
--- Con nadie a bordo y el siguiente poste lejos del jugador, el juego no mueve el vagón: en cada tramo lo deja
--- quieto 3 s y luego lo adelanta de golpe. Con un portal por medio el poste que llama está a la vista aunque sea
--- otro planeta, así que durante esas esperas se le lleva por todos los tramos al ritmo del juego, que al acabar
--- lo encuentra ya en su sitio. Sin energía o con varios vagones queda lo que haga el juego.
+-- Los vagones enganchados cuelgan uno de otro: el tren entero, del primero al último de esa cadena.
+local function trainOf(c, cars)
+    local function up(a) local q = a:GetAttachParentActor(); for _, o in ipairs(cars) do if same(o, q) then return o end end end
+    local top, out = c, {}
+    for _ = 1, 30 do local q = up(top); if not q then break end; top = q end
+    out[1] = top
+    for _ = 1, 30 do
+        local more
+        for _, o in ipairs(cars) do if ok(o) and not more and same(o:GetAttachParentActor(), out[#out]) then more = o end end
+        if not more then break end
+        out[#out + 1] = more
+    end
+    return out
+end
+
+local function crewed(train)
+    for _, c in ipairs(train) do if #c.ReplicatedMovementData.CurrentDriver > 0 then return true end end
+    return false
+end
+
+-- Con nadie a bordo y el tren lejos del jugador, el juego no lo mueve: en cada tramo lo deja quieto 3 s y luego
+-- lo adelanta de golpe. Con un portal por medio el poste que llama está a la vista aunque sea otro planeta, así
+-- que durante esas esperas se le lleva por todos los tramos al ritmo del juego, que al acabar lo encuentra ya en
+-- su sitio. Sin energía queda lo que haga el juego.
 local WAIT = 0.15 -- s para ver que el juego no lo arranca
 local CUTS = 100
 
-local function powered(c)
+local function powered(train)
     local on = false
-    c.PowerComponents:ForEach(function(_, e) local p = e:get(); on = on or ok(p) and p.CurrentAvailablePower > 0 end)
+    for _, c in ipairs(train) do
+        c.PowerComponents:ForEach(function(_, e) local p = e:get(); on = on or ok(p) and p.CurrentAvailablePower > 0 end)
+    end
     return on
 end
 
 local function unit(v) return G.mul(v, 1 / G.len(v)) end
 
--- Un tramo recorrido desde «post»: largo acumulado y, para cada punto, sitio, sentido y arriba en el mundo.
-local function leg(id, post, net, r)
-    local curve, at
+-- Un tramo recorrido hacia «exit»: largo acumulado y, para cada punto, sitio, sentido y arriba en el mundo.
+local function leg(x, exit, net)
+    local curve, at, r
+    for _, p in ipairs(S.paths) do if p.kind.cars and p.id == x.id then r = p end end
     if r then
         curve = r.curve
         local f, g, up = r.near.frame, r.near.other.frame, G.dirFromLocal(r.near.frame, r.twist.up)
@@ -148,106 +172,155 @@ local function leg(id, post, net, r)
             return G.mapPoint(f, g, pos), G.mapDir(f, g, dir), G.mapDir(f, g, up)
         end
     else
-        local native = K.nativeOf(K.byId.rail, net, id)
+        local native = K.nativeOf(K.byId.rail, net, x.id)
         if not native then return nil end
         curve = C.read(native)
         local up = vec(native:GetSplineUpDir())
         at = function(q, d) return q, d, up end
     end
-    local home = loc(post:GetOwner())
-    if G.dist(at(curve.e, curve.et), home) < G.dist(at(curve.s, curve.st), home) then curve = G.reverse(curve) end
+    local home = loc(exit:GetOwner())
+    if G.dist(at(curve.s, curve.st), home) < G.dist(at(curve.e, curve.et), home) then curve = G.reverse(curve) end
     local arc, prev = { [0] = 0 }, curve.s
     for i = 1, CUTS do
         local q = G.curve(curve, i / CUTS)
         arc[i], prev = arc[i - 1] + G.dist(q, prev), q
     end
-    return { id = id, arc = arc, total = arc[CUTS], portal = r, at = function(t) return at(G.curve(curve, t)) end }
+    return { id = x.id, arc = arc, total = arc[CUTS], portal = r, at = function(t) return at(G.curve(curve, t)) end }
 end
 
--- Los tramos que le quedan, desde el que ocupa. Nada si ninguno atraviesa un portal: eso lo hace bien el juego.
-local function route(c)
-    local d, posts, live, legs, crosses = c.ReplicatedMovementData, {}, nil, {}, false
-    d.DesiredPath:ForEach(function(_, e) posts[#posts + 1] = e:get().Component end)
+-- A qué altura del tramo está un punto, y a qué distancia de la vía.
+local function project(t, pos)
+    local best, gap, a = 0, math.huge, t.at(0)
+    for i = 1, CUTS do
+        local b, long = t.at(i / CUTS), t.arc[i] - t.arc[i - 1]
+        local ab = G.sub(b, a)
+        local k = G.len(ab) > long * 2 + 1 and 0 or math.max(0, math.min(1, G.dot(G.sub(pos, a), ab) / math.max(G.dot(ab, ab), 1e-6)))
+        local d = G.dist(G.add(a, G.mul(ab, k)), pos)
+        if d < gap then best, gap = t.arc[i - 1] + long * k, d end
+        a = b
+    end
+    return best, gap
+end
+
+-- Los tramos que ocupa el tren y los que le quedan. Nada si ninguno atraviesa un portal: eso lo hace bien el juego.
+local function route(train, lead)
     local net = K.networkOf(K.byId.rail)
-    live = K.connections(K.byId.rail, net)
-    for i = 1, #posts - 1 do
-        local a, b, id = posts[i], posts[i + 1], nil
-        if not ok(a) or not ok(b) then break end
-        for _, x in ipairs(live) do
-            local p, q = x.from.Component, x.to.Component
-            if not x.guide and (same(p, a) and same(q, b) or same(p, b) and same(q, a)) then id = x.id end
+    local live, legs, crosses, posts = K.connections(K.byId.rail, net), {}, false, {}
+    local function add(x, exit)
+        local t = x and leg(x, exit, net)
+        if not t then return false end
+        t.from = #legs > 0 and legs[#legs].from + legs[#legs].total or 0
+        legs[#legs + 1], crosses = t, crosses or t.portal ~= nil
+        return true
+    end
+    local first, last, step_ = 1, #train, 1
+    if same(train[1], lead) then first, last, step_ = #train, 1, -1 end
+    for i = first, last, step_ do -- de la cola a la cabeza
+        local d = train[i].ReplicatedMovementData
+        if #legs == 0 or legs[#legs].id ~= d.CurrentRailConnectionID then
+            local on
+            for _, x in ipairs(live) do if x.id == d.CurrentRailConnectionID then on = x end end
+            if not ok(d.TargetSlot.Component) or not add(on, d.TargetSlot.Component) then return nil end
         end
-        if #legs > 0 or id == d.CurrentRailConnectionID then
-            local r
-            for _, x in ipairs(S.paths) do if x.kind.cars and x.id == id then r = x end end
-            local t = id and leg(id, a, net, r)
-            if not t then break end
-            crosses = crosses or r ~= nil
-            legs[#legs + 1] = t
+    end
+    local d = lead.ReplicatedMovementData
+    d.DesiredPath:ForEach(function(_, e) posts[#posts + 1] = e:get().Component end)
+    local on = false
+    for i = 1, #posts - 1 do
+        local a, b, x = posts[i], posts[i + 1], nil
+        if not ok(a) or not ok(b) then break end
+        on = on or same(a, d.TargetSlot.Component)
+        if on then
+            for _, o in ipairs(live) do
+                local p, q = o.from.Component, o.to.Component
+                if not o.guide and (same(p, a) and same(q, b) or same(p, b) and same(q, a)) then x = o end
+            end
+            if not add(x, b) then break end
         end
     end
     return crosses and legs or nil
 end
 
-local function plan(c)
-    local d, pos, legs = c.ReplicatedMovementData, loc(c), route(c)
-    if not legs then return nil end
-    -- Puede venir ya rodando y haber entrado un poco en el tramo.
-    local first, best, near = legs[1], math.huge, 0
-    for i = 0, CUTS do
-        local gap = G.dist(first.at(i / CUTS), pos)
-        if gap < best then best, near = gap, i end
-    end
-    if best > 300 then return nil end
-    local gone, left = first.arc[near], -first.arc[near]
-    for _, t in ipairs(legs) do left = left + t.total end
-    local _, dir = first.at(near / CUTS)
-    local top = math.max(c.MaxSpeed, 1)
-    local rate = math.max(top * c.AccelerationRate, 1)
-    return { legs = legs, i = 1, gone = gone, left = left, last = os.clock(), top = top, rate = rate,
-        ahead = G.dot(G.axes(rotOf(c)), dir) >= 0 and 1 or -1, speed = top * math.min(d.CurrentSpeedMultiplier, 1),
-        scale = d.DistanceFromTargetPost / math.max(first.total - gone, 1) }
+local function legAt(legs, s)
+    for i = #legs, 2, -1 do if s >= legs[i].from then return legs[i] end end
+    return legs[1]
 end
 
-local function ride(c, p)
+local function plan(train, lead)
+    local legs = route(train, lead)
+    if not legs then return nil end
+    local spots, top, rate, ends = {}, 1, 0, legs[#legs].from + legs[#legs].total
+    for _, c in ipairs(train) do
+        local id, t = c.ReplicatedMovementData.CurrentRailConnectionID, nil
+        for _, x in ipairs(legs) do if x.id == id then t = t or x end end
+        local s, gap = project(t, loc(c))
+        if gap > 300 then return nil end
+        local i = 1
+        while i < CUTS and t.arc[i] < s do i = i + 1 end
+        local _, dir = t.at((i - 0.5) / CUTS)
+        spots[#spots + 1] = { car = c, s = t.from + s, ahead = G.dot(G.axes(rotOf(c)), dir) >= 0 and 1 or -1 }
+        if same(c, lead) then ends = ends - t.from - s end
+        top, rate = math.max(top, c.MaxSpeed), math.max(rate, c.MaxSpeed * c.AccelerationRate)
+    end
+    return { legs = legs, spots = spots, left = ends, last = os.clock(), top = top, rate = math.max(rate, 1),
+        speed = top * math.min(lead.ReplicatedMovementData.CurrentSpeedMultiplier, 1) }
+end
+
+local function put(p)
+    for _, m in ipairs(p.spots) do if ok(m.car) and m.pos then place(m.car, m.pos, m.rot) end end
+end
+
+local function ride(p)
     local now = os.clock()
     local dt = math.min(now - p.last, 0.1)
     p.last = now
     p.speed = math.min(p.speed + p.rate * dt, p.top, math.sqrt(2 * p.rate * math.max(p.left, 0))) -- acelera y frena a tiempo
     local go = p.left < 1 and p.left or math.min(p.left, math.max(p.speed, 30) * dt)
-    p.gone, p.left = p.gone + go, p.left - go
-    while p.i < #p.legs and p.gone >= p.legs[p.i].total do p.gone, p.i = p.gone - p.legs[p.i].total, p.i + 1 end
-    local t, i = p.legs[p.i], 1
-    p.gone = math.min(p.gone, t.total)
-    while i < CUTS and t.arc[i] < p.gone do i = i + 1 end
-    local pos, dir, up = t.at((i - 1 + (p.gone - t.arc[i - 1]) / math.max(t.arc[i] - t.arc[i - 1], 1e-3)) / CUTS)
-    local x = unit(G.mul(dir, p.ahead))
-    up = unit(G.sub(up, G.mul(x, G.dot(up, x))))
-    local y = G.v(up.Y * x.Z - up.Z * x.Y, up.Z * x.X - up.X * x.Z, up.X * x.Y - up.Y * x.X)
-    if t.portal then t.portal.near.open, t.portal.near.other.open = true, true end
-    p.pos, p.rot = pos, G.rotator(x, y, up)
-    place(c, p.pos, p.rot)
+    p.left = p.left - go
+    for _, m in ipairs(p.spots) do
+        m.s = m.s + go
+        local t, i = legAt(p.legs, m.s), 1
+        local s = math.min(m.s - t.from, t.total)
+        while i < CUTS and t.arc[i] < s do i = i + 1 end
+        local pos, dir, up = t.at((i - 1 + (s - t.arc[i - 1]) / math.max(t.arc[i] - t.arc[i - 1], 1e-3)) / CUTS)
+        local x = unit(G.mul(dir, m.ahead))
+        up = unit(G.sub(up, G.mul(x, G.dot(up, x))))
+        local y = G.v(up.Y * x.Z - up.Z * x.Y, up.Z * x.X - up.X * x.Z, up.X * x.Y - up.Y * x.X)
+        if t.portal then t.portal.near.open, t.portal.near.other.open = true, true end
+        m.leg, m.pos, m.rot = t, pos, G.rotator(x, y, up)
+        local key = m.car:GetAddress()
+        for _, r in ipairs(S.paths) do -- al acabar, que no se le crea recién saltado
+            if r.rest then r.rest[key] = nil end
+            if r.sides then r.sides[key] = nil end
+        end
+    end
+    put(p)
 end
 
-local function waiting(c, held)
+local function waiting(c, train, held)
     local d = c.ReplicatedMovementData
-    return d.DesiredPath and #d.DesiredPath >= 2 and d.movementState == 1 and #d.CurrentDriver == 0 and not (ok(held) and same(held, c))
+    if not d.DesiredPath or #d.DesiredPath < 1 or d.movementState ~= 1 or crewed(train) then return false end
+    for _, o in ipairs(train) do if ok(held) and same(held, o) then return false end end
+    return true
 end
 
-local function called(c, held)
+-- «c» es la cabeza del tren: el juego solo guarda en ella el camino.
+local function called(c, cars, held)
     local d, key, now = c.ReplicatedMovementData, c:GetAddress(), os.clock()
     local p = S.trips[key]
-    if not waiting(c, held) then
+    if not p and (not d.DesiredPath or #d.DesiredPath < 1) then return end
+    local train = trainOf(c, cars)
+    if not waiting(c, train, held) or p and p.spots and #p.spots ~= #train then
         S.trips[key] = nil
         -- Si alguien se sube a medio camino, que el juego siga desde donde va. Mientras rueda no se le dice: si
         -- cree que ha llegado, acorta la espera y lo pone de golpe en el poste.
-        local t = p and p.legs and p.legs[p.i]
-        if t and #d.CurrentDriver > 0 and t.id == d.CurrentRailConnectionID then
-            d.DistanceFromTargetPost = (t.total - p.gone) * (p.i == 1 and p.scale or 1)
+        for _, m in ipairs(p and p.spots and crewed(train) and p.spots or {}) do
+            local e = m.car.ReplicatedMovementData
+            if m.leg and m.leg.id == e.CurrentRailConnectionID then e.DistanceFromTargetPost = math.max(m.leg.from + m.leg.total - m.s, 0) end
         end
         return
     end
-    if p and p.legs then ride(c, p); return end
+    if p and p.legs then ride(p); return end
     if not p or p.conn ~= d.CurrentRailConnectionID or math.abs(p.dist - d.DistanceFromTargetPost) > 0.5 then
         S.trips[key] = { conn = d.CurrentRailConnectionID, dist = d.DistanceFromTargetPost, since = now, frames = 0 } -- lo mueve el juego
         return
@@ -255,11 +328,10 @@ local function called(c, held)
     p.frames = p.frames + 1
     if p.skip or p.frames < 2 or d.CurrentSpeedMultiplier < 0.2 and now - p.since < WAIT then return end
     p.skip = true
-    if not powered(c) or c:GetCurrentCaravanLength() > 1 then return end
-    local trip = plan(c)
+    local trip = powered(train) and plan(train, c)
     if not trip then return end
     S.trips[key] = trip
-    log("vagón %s: lo llaman por el portal; va rodando, tramos: %d", name(c), #trip.legs)
+    log("vagón %s: lo llaman por el portal; va rodando, vagones: %d, tramos: %d", name(c), #train, #trip.legs)
 end
 
 -- Un vagón que ha salido de esta vía, o que va en la mano, ya no tiene sitio al que volver.
@@ -270,16 +342,16 @@ local function forget(r, c, held)
     if r.sides then r.sides[key] = nil end
 end
 
--- Antes de colocarlos, en cada fotograma y con todos los vagones. Dice si lleva alguno rodando.
+-- Antes de colocarlos, en cada fotograma y con todos los vagones. Dice si hay alguno en marcha: habrá que
+-- repasarlos cuando el juego los haya movido, también si justo entonces entran en la vía del portal.
 function T.call(cars, held)
     S.trips = S.trips or {}
     local any = false
     for _, c in ipairs(cars) do
         if ok(c) then
             for _, r in ipairs(S.paths) do if r.kind.cars then try("vagón suelto", forget, r, c, held) end end
-            try("vagón llamado", called, c, held)
-            local p = S.trips[c:GetAddress()]
-            any = any or p and p.legs ~= nil or false
+            try("vagón llamado", called, c, cars, held)
+            any = any or c.ReplicatedMovementData.movementState == 1
         end
     end
     return any
@@ -289,8 +361,79 @@ end
 function T.hold(cars, held)
     for _, c in ipairs(cars) do
         local p = ok(c) and S.trips and S.trips[c:GetAddress()]
-        if p and p.pos and waiting(c, held) then try("vagón rodando", place, c, p.pos, p.rot) end
+        if p and p.spots then
+            local train = trainOf(c, cars)
+            if waiting(c, train, held) then try("vagón rodando", put, p)
+            elseif not crewed(train) then S.trips[c:GetAddress()] = nil end -- el juego acaba de darlo por llegado: vuelve a ser suyo
+        end
     end
+end
+
+-- ¿Lo lleva el mod en este momento?
+function T.riding(c)
+    for _, p in pairs(S.trips or {}) do
+        for _, m in ipairs(p.spots or {}) do if same(m.car, c) then return true end end
+    end
+    return false
+end
+
+---------------------------------------------------------------- con el jugador a bordo
+
+-- La cabeza del tren según hacia dónde va.
+local function headOf(train)
+    local first, last = train[1], train[#train]
+    local a, b = first.ReplicatedMovementData, last.ReplicatedMovementData
+    if a.CurrentRailConnectionID == b.CurrentRailConnectionID then return a.DistanceFromTargetPost <= b.DistanceFromTargetPost and first or last end
+    local live = K.connections(K.byId.rail, K.networkOf(K.byId.rail))
+    for i = 1, #train - 1 do
+        local p, q = train[i].ReplicatedMovementData, train[i + 1].ReplicatedMovementData
+        if p.CurrentRailConnectionID ~= q.CurrentRailConnectionID then
+            local exit = p.TargetSlot.Component
+            for _, x in ipairs(live) do
+                if x.id == q.CurrentRailConnectionID and (same(x.from.Component, exit) or same(x.to.Component, exit)) and not same(q.TargetSlot.Component, exit) then return last end
+            end
+            return first
+        end
+    end
+end
+
+-- Devuelve al jugador a su asiento. Si justo se ha bajado, el juego lo ha dejado junto a la cabeza.
+local function seat()
+    local l = S.lent
+    S.lent = nil
+    if not l or not ok(l.pawn) then return end
+    if same(l.pawn:GetAttachParentActor(), l.seat) then l.pawn:K2_SetActorRelativeLocation(l.rel, false, {}, true)
+    elseif G.dist(loc(l.pawn), l.fake) < G.dist(loc(l.pawn), l.pos) then place(l.pawn, l.pos, rotOf(l.pawn)) end
+end
+
+-- Al empezar el fotograma: si faltó el aviso tardío, se le devuelve ahora y se deja descansar un fotograma.
+local missed = false
+function T.back()
+    if not S.lent then return end
+    missed = true
+    try("asiento", seat)
+end
+
+-- El juego mueve el tren solo si el jugador está cerca de la cabeza. Con la máquina empujando y la cabeza ya al
+-- otro lado, en otro planeta, lo daría por vacío: lo pararía 3 s y lo llevaría de golpe al final. Mientras el
+-- juego calcula se le pone al jugador junto a la cabeza, y vuelve a su asiento antes de dibujar.
+local BESIDE = 5000
+function T.escort(pc)
+    if missed then missed = false; return end
+    if not ok(pc.Pawn) or not next(S.paths) then return end
+    local chair, mine = pc.Pawn:GetAttachParentActor(), nil
+    if not ok(chair) then return end
+    for _, cars in pairs(S.cars or {}) do
+        for _, c in ipairs(cars) do
+            if ok(c) and c.ReplicatedMovementData.movementState == 1 and same(chair:GetAttachParentActor(), c) then mine = trainOf(c, cars) end
+        end
+    end
+    local head = mine and #mine > 1 and headOf(mine)
+    if not head or G.dist(loc(head), loc(pc.Pawn)) < BESIDE then return end
+    local rel, fake = pc.Pawn.RootComponent.RelativeLocation, G.add(loc(head), G.mul(vec(head:GetActorUpVector()), 300))
+    S.lent = { pawn = pc.Pawn, seat = chair, rel = { X = rel.X, Y = rel.Y, Z = rel.Z }, pos = loc(pc.Pawn), fake = fake }
+    late.run(pc:GetWorld(), function() try("asiento", seat) end)
+    pc.Pawn:K2_SetActorLocation(fake, false, {}, true)
 end
 
 -- Coloca cada vagón de esta vía en su lado. Los vagones enganchados cuelgan unos de otros: al mover

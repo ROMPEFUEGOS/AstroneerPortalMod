@@ -372,6 +372,8 @@ do
     car.PowerComponents, car.MaxSpeed, car.AccelerationRate = list({ power }), 2500, 1.2
     car.GetCurrentCaravanLength = function() return long end
     d.movementState, d.CurrentDriver, d.CurrentSpeedMultiplier = 1, {}, 0
+    local extra = actor("PosteAnterior"); extra.pos = G.v(1200, 5000, 0)
+    local other = obj({ GetOwner = function() return extra end })
     local function hush() d.DesiredPath = {}; step() end
     local first, last = G.v(1200, 0, 0), G.v(1e6, 1300, 0)
     local function call(from, ends)
@@ -379,10 +381,12 @@ do
         local l = {}
         for i, c in ipairs(ends) do l[i] = { Component = c, SlotName = "x" } end
         d.DistanceFromTargetPost = 2500
+        for i = 1, #ends - 1 do
+            local on = (ends[i] == other or ends[i + 1] == other) and 22 or 21
+            if on == d.CurrentRailConnectionID then d.TargetSlot = { Component = ends[i + 1], SlotName = "x" } end
+        end
         d.DesiredPath = setmetatable(list(l), { __len = function() return #l end })
     end
-    local extra = actor("PosteAnterior"); extra.pos = G.v(1200, 5000, 0)
-    local other = obj({ GetOwner = function() return extra end })
     -- Una vía normal que llega al poste de A.
     local plain = splineMesh()
     plain.s, plain.st, plain.e, plain.et, plain.up = G.v(1200, 5000, 0), G.v(0, -5000, 0), G.v(1200, 0, 0), G.v(0, -5000, 0), G.v(0, 0, 1)
@@ -410,7 +414,7 @@ do
         check(math.abs(G.dot(x, w)) / G.len(w) > 0.999, "derecho sobre la vía")
     end
     local function still(what) step(60); check(G.dist(car.pos, first) < 1, what) end
-    call(first, { comps[1], other }); still("si no pasa por el portal, es cosa del juego")
+    d.CurrentRailConnectionID = 22; call(first, { comps[1], other }); still("si no pasa por el portal, es cosa del juego"); d.CurrentRailConnectionID = 21
     power.CurrentAvailablePower = 0; call(first, { comps[1], comps[2] }); still("sin energía no rueda"); power.CurrentAvailablePower = 4
     d.CurrentDriver = { pawn }; call(first, { comps[1], comps[2] }); still("con alguien a bordo lo mueve el juego"); d.CurrentDriver = {}
     call(first, { comps[1], comps[2] })
@@ -436,7 +440,59 @@ do
     check(jumps == 0 and crossed == 1, "por varios tramos rueda seguido y cruza una vez")
     check(G.dist(car.pos, last) < 1, "y llega al poste que llama antes de que lo ponga el juego")
     hush(); d.CurrentRailConnectionID = 21
-    long = 2; call(first, { comps[1], comps[2] }); still("con varios vagones tampoco"); long = 1
+    -- Un tren entero: la máquina detrás, dos vagones delante, ocupando los dos tramos. El camino solo lo lleva la cabeza.
+    do
+        local near, far = G.v(1200, 0, 0), {}
+        local function wagon(name, y, dad)
+            local w = actor(name, G.v(1200, y, 0), car.rot)
+            w.ReplicatedMovementData = { CurrentRailConnectionID = 22, DistanceFromTargetPost = y, TargetSlot = { Component = comps[1], SlotName = "x" }, movementState = 1, CurrentDriver = {}, CurrentSpeedMultiplier = 0, DesiredPath = {} }
+            w.PowerComponents, w.MaxSpeed, w.AccelerationRate = list({}), 2500, 1.2
+            w.GetAttachParentActor = function() return dad end
+            return w
+        end
+        hush(); d.CurrentRailConnectionID, d.TargetSlot, d.DistanceFromTargetPost, d.CurrentDriver = 22, { Component = comps[1], SlotName = "x" }, 2400, {}
+        car.pos = G.v(1200, 2400, 0); r.rest = nil
+        local mid = wagon("Medio", 1700, car); local head = wagon("Cabeza", 1000, mid)
+        cars[2], cars[3] = mid, head; clock = clock + 3; step(3)
+        head.ReplicatedMovementData.DesiredPath = setmetatable(list({ { Component = other }, { Component = comps[1] }, { Component = comps[2] } }), { __len = function() return 3 end })
+        local crossed, jumps, prev, gaps = 0, 0, {}, 0
+        for _ = 1, 260 do
+            step()
+            for i, c in ipairs(cars) do
+                local gone = prev[i] and G.dist(c.pos, prev[i]) or 0
+                if gone > 1e5 then crossed = crossed + 1 elseif gone > 60 then jumps = jumps + 1 end
+                prev[i] = c.pos
+            end
+            local a, b = G.dist(car.pos, mid.pos), G.dist(mid.pos, head.pos)
+            if a < 1e5 and (a > 710 or a < 450) or b < 1e5 and (b > 710 or b < 450) then gaps = gaps + 1 end
+        end
+        check(jumps == 0 and gaps == 0, "el tren rueda entero, sin saltos y sin separarse")
+        check(G.dist(head.pos, last) < 1 and mid.pos.X > 9e5 and G.dist(mid.pos, last) < 760, "la cabeza llega a su poste y los demás quedan detrás")
+        check(crossed >= 2, "y cada vagón cruza el portal")
+        -- Con el jugador en la máquina y la cabeza ya en el otro planeta: el juego tiene que verlo junto a ella.
+        head.ReplicatedMovementData.DesiredPath = {}; step(2)
+        local chair, hang, set, home = actor("Asiento"), pawn.GetAttachParentActor, pawn.K2_SetActorLocation, pawn.pos
+        chair.GetAttachParentActor = function() return car end
+        pawn.GetAttachParentActor = function() return chair end
+        pawn.RootComponent = { RelativeLocation = G.v(1, 2, 3) }
+        local lent, back = nil, nil
+        pawn.K2_SetActorLocation = function(_, p) lent = p; pawn.pos = p end
+        pawn.K2_SetActorRelativeLocation = function(_, p) back = p; pawn.pos = home end
+        car.pos, home = G.v(1200, 2400, 0), G.v(1200, 2400, 100); pawn.pos = home
+        head.pos = G.v(1e6, 1000, 0)
+        d.CurrentRailConnectionID, head.ReplicatedMovementData.CurrentRailConnectionID, mid.ReplicatedMovementData.CurrentRailConnectionID = 22, 21, 22
+        head.ReplicatedMovementData.TargetSlot = { Component = comps[2], SlotName = "x" }
+        step()
+        check(lent and G.dist(lent, head.pos) < 400, "mientras el juego calcula, el jugador está junto a la cabeza")
+        step()
+        check(back and back.Y == 2 and G.dist(pawn.pos, home) < 1, "y si falta el aviso, vuelve a su asiento al fotograma siguiente")
+        lent = nil; head.ReplicatedMovementData.TargetSlot = { Component = comps[1], SlotName = "x" }
+        d.TargetSlot = { Component = other, SlotName = "x" }; mid.ReplicatedMovementData.TargetSlot = d.TargetSlot; step(3)
+        check(not lent, "si la cabeza es la máquina, no hace falta")
+        for _, c in ipairs(cars) do c.ReplicatedMovementData.movementState = 0 end
+        pawn.GetAttachParentActor, pawn.K2_SetActorLocation, pawn.pos = hang, set, first
+        cars[2], cars[3] = nil, nil; d.movementState, d.CurrentRailConnectionID = 1, 21; step(2)
+    end
     hush(); d.DesiredPath, d.movementState = nil, nil
     conns[2] = nil; net.RailConnectionLocalData.ForEach = locals
     car.pos, car.rot = G.v(200, 0, 0), old; r.rest = nil; clock = clock + 1; step(3)
