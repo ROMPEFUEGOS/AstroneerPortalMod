@@ -625,6 +625,12 @@ do
     local function conn(id, x, y) return { ConnectionId = id, bIsIndicator = false, PostOneSlot = { Component = x, SlotName = free }, PostTwoSlot = { Component = y, SlotName = free } } end
     conns[1], conns[2] = conn(31, comps[1], cs), conn(32, comps[2], co)
     local dropped2, picked, bothHere = {}, {}, nil
+    local stops, shown2 = {}, {}
+    net.StopperMeshes = obj({ GetInstanceCount = function() return #stops end,
+        GetInstanceTransform = function(_, i, out) out.Translation, out.Rotation, out.Scale3D = stops[i + 1], { X = 0, Y = 0, Z = 0, W = 1 }, G.v(1, 1, 1) end,
+        UpdateInstanceTransform = function(_, i, t) stops[i + 1] = t.Translation end })
+    local hide0 = native.SetHiddenInGame
+    native.SetHiddenInGame = function(c, h) hide0(c, h); shown2[#shown2 + 1] = h end
     local keep = { comps[1].HandleDropped, comps[1].HandlePickedUp, comps[2].HandleDropped, comps[2].HandlePickedUp }
     for i = 1, 2 do
         comps[i].HandlePickedUp = function() picked[#picked + 1] = i; for k = #conns, 1, -1 do if conns[k].ConnectionId == 30 + i then table.remove(conns, k) end end end
@@ -632,6 +638,7 @@ do
             dropped2[#dropped2 + 1] = i
             local mate = i == 1 and side or other
             if #dropped2 == 1 then
+                stops[1] = G.add(mate.pos, G.v(0, 0, 300)) -- el juego dibuja aquí el tope del vecino
                 bothHere = G.dist(posts[1].pos, posts[2].pos) < 5000 and G.dist(posts[i].pos, mate.pos) < 5000
                 native:SetStartAndEnd(posts[2].pos, G.v(1, 0, 0), posts[1].pos, G.v(1, 0, 0))
                 conns[#conns + 1] = conn(41, comps[2], comps[1]); conns[#conns].PostOneSlot.SlotName, conns[#conns].PostTwoSlot.SlotName = slotName, slotName
@@ -651,6 +658,9 @@ do
     check(picked[1] == 1 and #picked == 1, "coge el del tramo vacío")
     for _ = 1, 400 do if ST2.join then step() end end
     check(bothHere, "su vecino está con él al unirse")
+    check(G.dist(stops[1], side.pos) < 400, "el tope del vecino vuelve con él")
+    check(shown2[1] == true, "y su tramo no se enseña mientras está fuera de sitio")
+    net.StopperMeshes, native.SetHiddenInGame = nil, hide0
     check(G.dist(side.pos, G.v(5000, 0, 0)) < 1 and G.dist(posts[1].pos, home1) < 1 and #dropped2 == 2, "y los dos vuelven a su sitio")
     local ids = {}; for _, c in ipairs(conns) do ids[c.ConnectionId] = true end
     check(ids[41] and ids[42] and ids[32], "quedan la del portal y los dos tramos")

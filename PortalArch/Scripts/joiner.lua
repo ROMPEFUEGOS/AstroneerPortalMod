@@ -238,6 +238,18 @@ function J.unite(pc, kind, p, pick)
     -- un momento a este lado, sin cogerlo para que conserve las demás, y las dos nacen juntas.
     local beside = link and (same(link.one, actor) and link.two or link.one)
     local bpos, brot = beside and loc(beside), beside and rotOf(beside)
+    local bghost, shy = beside and G.mapPoint(b, a, bpos), nil
+    -- El tramo con el vecino nace en este lado: no se enseña hasta que está en su sitio.
+    local function veil(on)
+        if on then
+            local c = beside and ok(beside) and K.linked(kind, net, beside, actor)
+            local m = c and K.nativeOf(kind, net, c.id)
+            if m and not (shy and same(shy, m)) then shy = m; m:SetHiddenInGame(true, true) end
+        elseif shy then
+            if ok(shy) then shy:SetHiddenInGame(false, true) end
+            shy = nil
+        end
+    end
     local function lend(on)
         if not beside or not ok(beside) then return end
         if on then place(beside, G.mapPoint(b, a, bpos), G.mapRot(b, a, brot)) else place(beside, bpos, brot) end
@@ -258,6 +270,7 @@ function J.unite(pc, kind, p, pick)
     local t0, dropped, done, built, had, profile = os.clock(), false, nil, nil, nil, nil
     local function finish()
         if ok(net) then net[kind.deform].Intensity = power; net[kind.max] = reach end
+        veil(false)
         S.join, S.abort = nil, nil
     end
     -- Si se separan los portales, se descarga el mod o algo falla a medias, el poste vuelve a su sitio.
@@ -280,6 +293,7 @@ function J.unite(pc, kind, p, pick)
         local t = os.clock() - t0
         if not ok(net) or not ok(actor) or not ok(base) then finish(); return end
         for _, x in ipairs(arches) do holdArch(x, t) end
+        if not done then veil(true) end
         local c = K.linked(kind, net, base, actor)
         local sp = c and K.nativeOf(kind, net, c.id)
         if sp then
@@ -311,6 +325,8 @@ function J.unite(pc, kind, p, pick)
             if beside then
                 -- El tramo de al lado se ha dibujado en este lado: al soltar el poste en su sitio se recalcula.
                 far:HandleDropped(actor:K2_GetRootComponent(), pos, b.U)
+                veil(false)
+                bring(kind, net, bghost, a, b)
                 log("%s con %s: %s", kind.name, name(beside), K.linked(kind, net, beside, actor) and "conservada" or "perdida")
             end
             bring(kind, net, ghost, a, b)
@@ -322,6 +338,7 @@ function J.unite(pc, kind, p, pick)
         if done and t > done + 3 then
             finish()
             bring(kind, net, ghost, a, b)
+            if beside then bring(kind, net, bghost, a, b) end
         end
     end
 end
