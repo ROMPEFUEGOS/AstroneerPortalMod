@@ -103,6 +103,13 @@ function V.tick(pc, eye)
             if d < cfg.viewDistance and G.toLocal(p.frame, eye).X > 0 and (not bd or d < bd) then best, bd = p, d end
         end
     end
+    -- Entre portales vecinos manda el que ya se veía mientras otro no esté claramente más cerca: cambiar de
+    -- planeta enseñado es repasar miles de trozos de terreno, y andando entre ellos saltaba cada segundo.
+    local was = S.shown
+    if best and was and was ~= best and was.cam and ok(was.arch) then
+        local d = G.dist(was.frame.O, eye)
+        if d < cfg.viewDistance and G.toLocal(was.frame, eye).X > 0 and bd > d * 0.75 then best = was end
+    end
     if not best then
         if lit and os.clock() > (lit.used or 0) + 3 then planet.dim(planets():GetPlanet(pc.Pawn, false)) end
         return
