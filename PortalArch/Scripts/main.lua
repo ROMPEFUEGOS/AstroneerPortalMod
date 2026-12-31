@@ -123,7 +123,7 @@ local function onJoin()
     if not p then toast(pc, "No hay ningún portal enlazado"); return end
     for _, kind in ipairs(K.list) do
         local net = K.networkOf(kind)
-        local pick = net and not paths.savedOf(p, kind) and joiner.pairOf(kind, net, p, E.all(kind.post), K.connections(kind, net))
+        local pick = net and not paths.savedOf(p, kind) and joiner.pairOf(kind, net, p, joiner.readAll(kind), K.connections(kind, net))
         if pick then joiner.unite(pc, kind, p, pick); return end
     end
     toast(pc, "Falta un poste libre delante de cada portal")

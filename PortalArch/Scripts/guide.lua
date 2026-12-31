@@ -1,13 +1,14 @@
 -- Guía de colocación, como la del juego, que solo mira postes cercanos: con un poste en la mano enseña
 -- por dónde pasaría la unión a través del portal, con su material y sus colores. Al soltarlo, une.
 local K = require("kinds")
+local census = require("census")
 local C = require("curves")
 local paths = require("paths")
 local joiner = require("joiner")
 local G = require("geom")
 local S = require("state")
 local E = require("engine")
-local ok, log, loc, all = E.ok, E.log, E.loc, E.all
+local ok, log, loc = E.ok, E.log, E.loc
 local M = {}
 
 local tried = {} -- por pareja y posición: un intento por colocación; -1 = no insistir
@@ -68,23 +69,21 @@ local function placeKey(kind, a, b)
 end
 
 local function anyHeld(posts)
-    for _, c in ipairs(posts) do
-        local o = ok(c) and c:GetOwner()
-        if ok(o) and joiner.HELD[o:GetMotionState()] then return true end
-    end
+    for _, x in ipairs(posts) do if joiner.HELD[x.state] then return true end end
     return false
 end
 
 -- Devuelve la guía que toca enseñar para este tipo de camino, y si ya es hora de unir.
 local function look(kind, net, now)
     local best
-    local live = K.connections(kind, net)
+    local conns -- las uniones de la red, solo si hacen falta
+    local function live() conns = conns or K.connections(kind, net); return conns end
     for _, p in ipairs(S.portals) do
         if p.side == "a" and (p.ready or p.other.ready) and not p.loose and not p.other.loose then
             if paths.savedOf(p, kind) or paths.savedOf(p.other, kind) then
                 -- Una unión puesta cuenta como intento: si alguien la quita, no se vuelve a poner sola.
                 for _, r in ipairs(S.paths) do
-                    for _, c in ipairs(live) do if r.kind == kind and c.id == r.id then tried[placeKey(kind, c.one, c.two)] = -1 end end
+                    for _, c in ipairs(live()) do if r.kind == kind and c.id == r.id then tried[placeKey(kind, c.one, c.two)] = -1 end end
                 end
             else
                 local pick = joiner.pairOf(kind, net, p, S.posts[kind.id], live)
@@ -114,12 +113,9 @@ function M.tick(pc)
     local now, close = os.clock(), false
     for _, p in ipairs(S.portals) do close = close or p.ready end
     if not close then M.hide(); return end
-    if now >= S.nextPosts then
-        S.nextPosts = now + 1
-        for _, kind in ipairs(K.list) do S.posts[kind.id] = all(kind.post) end
-    end
     -- Con un poste en la mano la guía lo sigue de cerca; sin él basta con mirar de vez en cuando.
     if now < S.nextGuide then return end
+    for _, kind in ipairs(K.list) do S.posts[kind.id] = census.near(kind.post, joiner.readPost, joiner.REACH, now) end
     local held = false
     for _, kind in ipairs(K.list) do held = held or anyHeld(S.posts[kind.id]) end
     S.nextGuide = now + (held and 0.03 or 0.2)

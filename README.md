@@ -150,7 +150,7 @@ Desde esta carpeta: `tests/lint.sh` (sintaxis y variables sin declarar), `lua5.4
 
 ## Organización del código
 Todo en `PortalArch/Scripts/`. El estado común vive en `state.lua` y solo `engine.lua` habla «en bruto» con UE4SS.
-- Base: `geom` (geometría pura), `links` (formato de guardado), `state`, `engine` (registro, errores, búsquedas).
+- Base: `geom` (geometría pura), `links` (formato de guardado), `state`, `engine` (registro, errores, búsquedas), `census` (anclajes y postes cerca de los portales, leídos una vez por pasada).
 - Portal: `channel`, `panel`, `scan` (encuentra arcos y forma parejas), `portal`, `view`, `planet`, `crossing`, `guard` (qué impide moverlo).
 - Vías y andamios: `kinds` (diferencias entre los dos), `curves`, `paths`, `joiner`, `guide`.
 - `cursor` (señalar, coger y colocar a través del portal), `beyond` (cartel y cables del otro lado) y `late` (avisos a mitad del fotograma).

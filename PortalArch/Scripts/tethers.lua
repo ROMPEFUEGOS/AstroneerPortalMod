@@ -3,6 +3,7 @@
 -- que se lleva un momento el anclaje junto al otro, se unen y se devuelve, todo en el mismo frame.
 -- La unión es la del juego: el oxígeno y la electricidad pasan solos. Aquí solo se dibuja el cable.
 local rope = require("rope")
+local census = require("census")
 local joiner = require("joiner")
 local G = require("geom")
 local S = require("state")
@@ -14,7 +15,7 @@ local NEAR = 3000      -- distancia al portal a la que se miran los anclajes
 local SAG = 0.25       -- cuánto cuelga el cable
 local TRIES = 3
 local tried = {}
-local posts, nextPosts, nextLook = {}, 0, 0
+local seen, nextLook = {}, 0 -- «seen»: anclajes cerca de algún portal, leídos en esta pasada
 local shown            -- guía
 
 local function read(c)
@@ -31,12 +32,9 @@ end
 -- Anclajes delante de cada portal.
 local function around(p)
     local out = {}
-    for _, c in ipairs(posts) do
-        local x = ok(c) and try("leer anclaje", read, c)
-        if x then
-            local l = G.toLocal(p.frame, x.P)
-            if l.X > 0 and G.len(l) < NEAR then out[#out + 1] = x end
-        end
+    for _, x in ipairs(seen) do
+        local l = G.toLocal(p.frame, x.P)
+        if l.X > 0 and G.len(l) < NEAR then out[#out + 1] = x end
     end
     return out
 end
@@ -104,7 +102,7 @@ end
 function T.drop()
     T.hide()
     for i = #S.tethers, 1, -1 do remove(i) end
-    nextPosts, nextLook = 0, 0
+    seen, nextLook = {}, 0
 end
 
 -- Uniones que ya existen y las que faltan, entre los dos lados de p.
@@ -174,9 +172,9 @@ function T.tick(pc)
     if not close then T.hide(); return end
     if now < nextLook then return end
     nextLook = now + 0.25
-    if now >= nextPosts then posts, nextPosts = all("TetherPostComponent"), now + 1 end
     local g = rope.globals()
     if not g then return end
+    seen = census.near("TetherPostComponent", read, NEAR, now)
     local world, held = pc:GetWorld(), nil
     for _, p in ipairs(S.portals) do
         if p.side == "a" and (p.ready or p.other.ready) and not p.loose and not p.other.loose then

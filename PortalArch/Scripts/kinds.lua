@@ -52,6 +52,7 @@ function K.connections(kind, net)
         if ok(a) and ok(b) then
             out[#out + 1] = {
                 id = c.ConnectionId, one = a:GetOwner(), two = b:GetOwner(), guide = c.bIsIndicator,
+                oneId = a:GetOwner():GetAddress(), twoId = b:GetOwner():GetAddress(),
                 from = { Component = a, SlotName = one.SlotName }, to = { Component = b, SlotName = two.SlotName },
             }
         end

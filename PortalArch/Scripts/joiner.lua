@@ -16,18 +16,35 @@ local J = {}
 J.HELD = { [1] = true, [4] = true }
 local SLOTTED = 2
 
--- Ranuras libres delante de un portal. «links»: las uniones que ya tiene el poste.
+J.REACH = 5500 -- distancia al portal a la que se miran los postes
+
+-- Ficha de un poste: lo que se lee del juego una vez por pasada y sirve para todos los portales.
+function J.readPost(c)
+    local o = c:GetOwner()
+    if not ok(o) then return nil end
+    return { post = c, actor = o, state = o:GetMotionState(), P = loc(o), id = o:GetAddress() }
+end
+
+-- Todos los postes de un tipo, leídos ahora: para lo que se hace una sola vez (una tecla, una unión).
+function J.readAll(kind)
+    local out = {}
+    for _, c in ipairs(all(kind.post)) do out[#out + 1] = J.readPost(c) end
+    return out
+end
+
+-- Ranuras libres delante de un portal. «posts»: fichas de J.readPost. «live»: las uniones
+-- que hay, o una función que las da (solo se piden si hay algún poste delante). «links»: las del poste.
 local function openSlots(kind, p, posts, live)
     local out = {}
-    for _, c in ipairs(posts) do
-        local o = ok(c) and c:GetOwner()
-        local state = ok(o) and o:GetMotionState()
-        local l = state and state ~= SLOTTED and G.toLocal(p.frame, loc(o))
-        if l and l.X > 0 and G.len(l) < 5500 then
-            local id, taken, links = o:GetAddress(), {}, {}
+    for _, x in ipairs(posts) do
+        local c, o, state = x.post, x.actor, x.state
+        local l = state ~= SLOTTED and G.toLocal(p.frame, x.P)
+        if l and l.X > 0 and G.len(l) < J.REACH then
+            if type(live) == "function" then live = live() end
+            local id, taken, links = x.id, {}, {}
             for _, k in ipairs(live) do
                 if not k.guide then
-                    local a, b = k.one:GetAddress() == id, k.two:GetAddress() == id
+                    local a, b = k.oneId == id, k.twoId == id
                     if a then taken[k.from.SlotName:ToString()] = true end
                     if b then taken[k.to.SlotName:ToString()] = true end
                     if a ~= b then links[#links + 1] = k end
@@ -42,7 +59,7 @@ local function openSlots(kind, p, posts, live)
             end)
         end
     end
-    return out
+    return out, live
 end
 
 local function better(state, score, best)
@@ -55,7 +72,8 @@ end
 -- un poste, y pierde sus uniones: con una se puede rehacer (ver J.unite), con más no.
 function J.pairOf(kind, net, p, posts, live)
     local f, g, lim, best = p.frame, p.other.frame, K.limits(kind, net), nil
-    local theirs = openSlots(kind, p.other, posts, live)
+    local theirs
+    theirs, live = openSlots(kind, p.other, posts, live)
     if #theirs == 0 then return end
     for _, b in ipairs(theirs) do b.near = G.mapSlot(g, f, b.at) end
     for _, a in ipairs(openSlots(kind, p, posts, live)) do
@@ -222,7 +240,7 @@ function J.unite(pc, kind, p, pick)
     if S.join or not p or not net then return end
     if not channel.paired(p) then toast(pc, "El canal del portal está cambiando: espera un momento"); return end
     if paths.savedOf(p, kind) then toast(pc, "Este portal ya tiene una " .. kind.name); return end
-    pick = pick or J.pairOf(kind, net, p, all(kind.post), K.connections(kind, net))
+    pick = pick or J.pairOf(kind, net, p, J.readAll(kind), K.connections(kind, net))
     if not pick then toast(pc, "Faltan " .. kind.posts .. " libres delante de cada portal"); return end
     if pick.state == "bad" then toast(pc, "Los " .. kind.posts .. " están demasiado lejos, demasiado cerca o mal orientados"); return end
     local near, far, link = pick.a.post, pick.b.post, linkOf(kind, pick.b)
